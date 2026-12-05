@@ -1,0 +1,13 @@
+{
+  "engine": "canvas-v1",
+  "document": {
+    "version": 1,
+    "viewport": { "x": 0, "y": 0, "scale": 1 },
+    "nodes": [],
+    "meta": {},
+    "nodeMeta": {},
+    "layers": [
+      { "id": "layer-default", "name": "Layer 1", "visible": true, "order": 0 }
+    ]
+  }
+}

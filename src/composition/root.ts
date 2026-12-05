@@ -1,0 +1,456 @@
+import { App } from '../app.js';
+import { RedisClient } from '../cache/redis-client.js';
+import { NavSeeder } from '../catalog/nav-seeder.js';
+import { OptionSeeder } from '../catalog/option-seeder.js';
+import { PlatformBootstrap } from '../catalog/platform-bootstrap.js';
+import { PlatformOwnerSeeder } from '../catalog/platform-owner-seeder.js';
+import { RoleSeeder } from '../catalog/role-seeder.js';
+import { SystemClock } from '../common/clock.js';
+import { PinoLogger } from '../common/logger.js';
+import { AppConfig } from '../config/app-config.js';
+import { AuthController } from '../controllers/auth.controller.js';
+import { HealthController } from '../controllers/health.controller.js';
+import { InvitationController } from '../controllers/invitation.controller.js';
+import { MeNavController } from '../controllers/me-nav.controller.js';
+import { NavController } from '../controllers/nav.controller.js';
+import { OptionController } from '../controllers/option.controller.js';
+import { OrganizationController } from '../controllers/organization.controller.js';
+import { DocumentController } from '../controllers/document.controller.js';
+import { WhiteboardController } from '../controllers/whiteboard.controller.js';
+import { WorkspaceChatController } from '../controllers/workspace-chat.controller.js';
+import { TeamController } from '../controllers/team.controller.js';
+import { ProjectController } from '../controllers/project.controller.js';
+import { RoleController } from '../controllers/role.controller.js';
+import { UserGrantController } from '../controllers/user-grant.controller.js';
+import { WorkspaceController } from '../controllers/workspace.controller.js';
+import { WorkspaceSettingsController } from '../controllers/workspace-settings.controller.js';
+import { Database } from '../database/database.js';
+import { createRuntimeDataSource } from '../database/data-source.js';
+import { createMailer } from '../mail/create-mailer.js';
+import { AuthOtpMapper } from '../mappers/auth-otp.mapper.js';
+import { InvitationMapper } from '../mappers/invitation.mapper.js';
+import { MemberMapper } from '../mappers/member.mapper.js';
+import { NavNodeMapper } from '../mappers/nav-node.mapper.js';
+import { OrganizationMapper } from '../mappers/organization.mapper.js';
+import { RoleMapper } from '../mappers/role.mapper.js';
+import { SessionMapper } from '../mappers/session.mapper.js';
+import { UserMapper } from '../mappers/user.mapper.js';
+import { WorkspaceMapper } from '../mappers/workspace.mapper.js';
+import { AuthenticateMiddleware } from '../middleware/authenticate.middleware.js';
+import { ErrorHandlerMiddleware } from '../middleware/error-handler.middleware.js';
+import { NotFoundMiddleware } from '../middleware/not-found.middleware.js';
+import { RequestIdMiddleware } from '../middleware/request-id.middleware.js';
+import { RequestLoggerMiddleware } from '../middleware/request-logger.middleware.js';
+import { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
+import { RequirePermissionFactory } from '../middleware/require-permission.middleware.js';
+import { RequirePlatformOwnerMiddleware } from '../middleware/require-platform-owner.middleware.js';
+import { PermissionService } from '../rbac/permission-service.js';
+import { InvalidatePermissionsHandler } from '../rbac/invalidate-permissions.command.js';
+import {
+  DevelopmentInfrastructureFactory,
+  TestInfrastructureFactory,
+} from '../platform/infrastructure.factory.js';
+import { AuthOtpRepository } from '../repositories/auth-otp.repository.js';
+import { InvitationRepository } from '../repositories/invitation.repository.js';
+import { MemberRepository } from '../repositories/member.repository.js';
+import { NavNodeRepository } from '../repositories/nav-node.repository.js';
+import { OrganizationRepository } from '../repositories/organization.repository.js';
+import { RoleNavGrantRepository } from '../repositories/role-nav-grant.repository.js';
+import { RoleRepository } from '../repositories/role.repository.js';
+import { SessionRepository } from '../repositories/session.repository.js';
+import { UserNavGrantRepository } from '../repositories/user-nav-grant.repository.js';
+import { UserRepository } from '../repositories/user.repository.js';
+import { WorkspaceRepository } from '../repositories/workspace.repository.js';
+import { AuthRoutes } from '../routes/auth.routes.js';
+import { HealthRoutes } from '../routes/health.routes.js';
+import { InvitationRoutes } from '../routes/invitation.routes.js';
+import { MeRoutes } from '../routes/me.routes.js';
+import { OptionRoutes } from '../routes/option.routes.js';
+import { OrganizationRoutes } from '../routes/organization.routes.js';
+import { DocumentRoutes } from '../routes/document.routes.js';
+import { WhiteboardRoutes } from '../routes/whiteboard.routes.js';
+import { WorkspaceChatRoutes } from '../routes/workspace-chat.routes.js';
+import { TeamRoutes } from '../routes/team.routes.js';
+import { createPeopleRoutes } from './people.js';
+import { SprintController } from '../controllers/sprint.controller.js';
+import { SprintRoutes } from '../routes/sprint.routes.js';
+import { CalendarRoutes } from '../routes/calendar.routes.js';
+import { AutomationRoutes } from '../routes/automation.routes.js';
+import { AutomationController } from '../controllers/automation.controller.js';
+import { AutomationService } from '../services/automation.service.js';
+import { AutomationScheduler } from '../services/automation-scheduler.js';
+import { RequireWorkspaceProductFactory } from '../middleware/require-workspace-product.middleware.js';
+import { WorkspaceProductService } from '../services/workspace-product.service.js';
+import { CrmRoutes } from '../routes/crm.routes.js';
+import { CrmController } from '../controllers/crm.controller.js';
+import { CrmContactService } from '../services/crm-contact.service.js';
+import { CrmService } from '../services/crm.service.js';
+import { CalendarController } from '../controllers/calendar.controller.js';
+import { CalendarService } from '../services/calendar.service.js';
+import { SprintService } from '../services/sprint.service.js';
+import { ProjectRoutes } from '../routes/project.routes.js';
+import { RbacRoutes } from '../routes/rbac.routes.js';
+import { WorkspaceRoutes } from '../routes/workspace.routes.js';
+import { Argon2PasswordHasher } from '../security/argon2-password-hasher.js';
+import { JwtAccessToken } from '../security/jwt-access-token.js';
+import { DocumentService } from '../services/document.service.js';
+import { WhiteboardService } from '../services/whiteboard.service.js';
+import { WorkspaceChatService } from '../services/workspace-chat.service.js';
+import { TeamService } from '../services/team.service.js';
+import { attachWorkspaceChatRealtime } from '../realtime/chat-gateway.js';
+import { attachWhiteboardRealtime } from '../realtime/whiteboard-gateway.js';
+import { Server } from '../server.js';
+import { AuthService } from '../services/auth.service.js';
+import { HealthService } from '../services/health.service.js';
+import { InvitationService } from '../services/invitation.service.js';
+import { NavService } from '../services/nav.service.js';
+import { OptionService } from '../services/option.service.js';
+import { OrganizationService } from '../services/organization.service.js';
+import { ProjectService } from '../services/project.service.js';
+import { TaskService } from '../services/task.service.js';
+import { RoleService } from '../services/role.service.js';
+import { SessionCache } from '../services/session-cache.js';
+import { UserGrantService } from '../services/user-grant.service.js';
+import { WorkspaceSettingsService } from '../services/workspace-settings.service.js';
+import { WorkspaceService } from '../services/workspace.service.js';
+import { WorkspaceSettingsReader } from '../services/workspace-settings-reader.js';
+import { WorkspacePolicyGuard } from '../services/workspace-policy-guard.js';
+import { WorkspaceNotificationDispatch } from '../services/workspace-notification-dispatch.js';
+import { WorkspaceCustomFieldValidator } from '../services/workspace-custom-field-validator.js';
+import { PeopleNotifier } from '../services/people/people-notifier.js';
+import { PeopleFileStore } from '../services/people/file-store.js';
+import { createObjectStore } from '../storage/object-store.js';
+import { objectStoreConfigFromApp } from '../storage/storage-config.js';
+import { WorkspaceFileService } from '../services/workspace-file.service.js';
+import { WorkspaceFileController } from '../controllers/workspace-file.controller.js';
+import { WorkspaceFileRoutes } from '../routes/workspace-file.routes.js';
+
+/**
+ * Composition root — the only place that knows how the graph is wired.
+ * Controllers, services, and repositories never import concrete adapters
+ * except through the ports they already depend on.
+ */
+export class CompositionRoot {
+  private constructor(
+    readonly server: Server,
+    private readonly objectStore: ReturnType<typeof createObjectStore>,
+    private readonly automationScheduler: AutomationScheduler,
+  ) {}
+
+  static bootstrap(env: NodeJS.ProcessEnv = process.env): CompositionRoot {
+    const config = AppConfig.load(env);
+    const logger = PinoLogger.create(config);
+    const clock = new SystemClock();
+    const startedAt = clock.now();
+
+    const dataSource = createRuntimeDataSource(config);
+    const database = new Database(dataSource, logger);
+    const redis = new RedisClient(config, logger);
+
+    const userMapper = new UserMapper();
+    const otpMapper = new AuthOtpMapper();
+    const sessionMapper = new SessionMapper();
+    const workspaceMapper = new WorkspaceMapper();
+    const organizationMapper = new OrganizationMapper();
+    const memberMapper = new MemberMapper();
+    const roleMapper = new RoleMapper();
+    const navNodeMapper = new NavNodeMapper();
+    const invitationMapper = new InvitationMapper();
+    const hasher = new Argon2PasswordHasher(logger);
+    const mailer = createMailer(config, logger);
+
+    const userRepository = new UserRepository(database, userMapper);
+    const otpRepository = new AuthOtpRepository(database, otpMapper);
+    const sessionRepository = new SessionRepository(database, sessionMapper);
+    const workspaceRepository = new WorkspaceRepository(database, workspaceMapper);
+    const organizationRepository = new OrganizationRepository(
+      database,
+      organizationMapper,
+    );
+    const memberRepository = new MemberRepository(database, memberMapper);
+    const roleRepository = new RoleRepository(database, roleMapper);
+    const navNodeRepository = new NavNodeRepository(database, navNodeMapper);
+    const roleNavGrantRepository = new RoleNavGrantRepository(database);
+    const userNavGrantRepository = new UserNavGrantRepository(database);
+    const invitationRepository = new InvitationRepository(database, invitationMapper);
+
+    const sessionCache = new SessionCache(redis, config);
+    const platform =
+      config.nodeEnv === 'test'
+        ? new TestInfrastructureFactory(config, logger).create()
+        : new DevelopmentInfrastructureFactory(config, logger, redis).create();
+    platform.events.subscribe(async (event) => {
+      if (event.type === 'permissions.invalidated') {
+        platform.cache.clearLocal();
+      }
+      await platform.outbox.flush();
+    });
+    platform.commands.register(new InvalidatePermissionsHandler(redis, platform.outbox));
+    const permissionService = new PermissionService(redis, platform);
+    const navSeeder = new NavSeeder(clock, navNodeRepository);
+    const roleSeeder = new RoleSeeder(
+      clock,
+      roleRepository,
+      navNodeRepository,
+      roleNavGrantRepository,
+    );
+    const platformOwnerSeeder = new PlatformOwnerSeeder(
+      clock,
+      config,
+      logger,
+      database,
+      hasher,
+      userRepository,
+      organizationRepository,
+      workspaceRepository,
+      memberRepository,
+      roleSeeder,
+    );
+    const optionSeeder = new OptionSeeder(database);
+    const platformBootstrap = new PlatformBootstrap(
+      logger,
+      navSeeder,
+      roleSeeder,
+      platformOwnerSeeder,
+      optionSeeder,
+    );
+
+    const healthService = new HealthService(clock, config, startedAt, [database, redis]);
+    const organizationService = new OrganizationService(
+      clock,
+      database,
+      organizationRepository,
+      userRepository,
+    );
+    const workspaceService = new WorkspaceService(
+      clock,
+      workspaceRepository,
+      memberRepository,
+      userRepository,
+      organizationService,
+    );
+    const workspaceSettingsService = new WorkspaceSettingsService(
+      clock,
+      platform.sql,
+      workspaceService,
+    );
+    const roleService = new RoleService(
+      clock,
+      roleRepository,
+      roleNavGrantRepository,
+      navNodeRepository,
+      userRepository,
+      permissionService,
+    );
+    const navService = new NavService(
+      clock,
+      navNodeRepository,
+      permissionService,
+      roleSeeder,
+    );
+    const userGrantService = new UserGrantService(
+      clock,
+      userNavGrantRepository,
+      navNodeRepository,
+      userRepository,
+      permissionService,
+    );
+    const workspaceSettingsReader = new WorkspaceSettingsReader(platform.sql);
+    const workspacePolicyGuard = new WorkspacePolicyGuard(sessionRepository, sessionCache);
+    const workspaceNotifier = new PeopleNotifier(platform.outbox);
+    const workspaceNotificationDispatch = new WorkspaceNotificationDispatch(
+      workspaceSettingsReader,
+      workspaceNotifier,
+      mailer,
+      logger,
+    );
+    const workspaceCustomFieldValidator = new WorkspaceCustomFieldValidator(platform.sql);
+
+    const authService = new AuthService(
+      clock,
+      config,
+      logger,
+      database,
+      hasher,
+      mailer,
+      new JwtAccessToken(config),
+      userRepository,
+      otpRepository,
+      sessionRepository,
+      organizationRepository,
+      workspaceRepository,
+      roleRepository,
+      sessionCache,
+      redis,
+      platform.outbox,
+      navSeeder,
+      roleSeeder,
+      workspaceSettingsReader,
+      workspacePolicyGuard,
+    );
+    const invitationService = new InvitationService(
+      clock,
+      config,
+      logger,
+      database,
+      hasher,
+      mailer,
+      invitationRepository,
+      userRepository,
+      organizationRepository,
+      workspaceRepository,
+      memberRepository,
+      roleRepository,
+      authService,
+      platform.outbox,
+      workspaceSettingsReader,
+      workspacePolicyGuard,
+    );
+
+    const objectStore = createObjectStore(objectStoreConfigFromApp(config));
+    const peopleFileStore = new PeopleFileStore(objectStore);
+    const workspaceFileService = new WorkspaceFileService(platform.sql, objectStore);
+
+    const optionService = new OptionService(platform.sql, permissionService);
+    const whiteboardService = new WhiteboardService(platform.sql);
+    const requireAuth = new RequireAuthMiddleware();
+    const permit = new RequirePermissionFactory(permissionService);
+    const requirePlatformOwner = new RequirePlatformOwnerMiddleware();
+
+    const workspaceProductService = new WorkspaceProductService(platform.sql);
+    const requireWorkspaceProduct = new RequireWorkspaceProductFactory(workspaceProductService);
+    const apiPublicOrigin =
+      (typeof process.env.API_PUBLIC_URL === 'string' && process.env.API_PUBLIC_URL.trim()) ||
+      `http://localhost:${config.port}`;
+    const automationService = new AutomationService(
+      platform.sql,
+      config.jwtAccessSecret,
+      workspaceProductService,
+      config.frontendUrl,
+      apiPublicOrigin,
+    );
+    const automationScheduler = new AutomationScheduler(automationService, logger);
+    const workspaceChatService = new WorkspaceChatService(platform.sql, workspaceNotifier, automationService);
+
+    const app = new App(
+      config,
+      new HealthRoutes(new HealthController(healthService)),
+      new AuthRoutes(new AuthController(authService), requireAuth),
+      new OrganizationRoutes(
+        new OrganizationController(organizationService),
+        requireAuth,
+      ),
+      new WorkspaceRoutes(
+        new WorkspaceController(workspaceService, authService, workspaceProductService),
+        new WorkspaceSettingsController(workspaceSettingsService),
+        requireAuth,
+        permit,
+      ),
+      new RbacRoutes(
+        new RoleController(roleService),
+        new NavController(navService),
+        new UserGrantController(userGrantService),
+        requireAuth,
+        permit,
+        requirePlatformOwner,
+      ),
+      new InvitationRoutes(new InvitationController(invitationService), requireAuth),
+      new ProjectRoutes(
+        new ProjectController(
+          new ProjectService(platform.sql, mailer, config, logger, optionService),
+          new TaskService(
+            platform.sql,
+            optionService,
+            workspaceSettingsReader,
+            workspaceCustomFieldValidator,
+            workspaceNotificationDispatch,
+          ),
+          automationService,
+        ),
+        requireAuth,
+        permit,
+      ),
+      new DocumentRoutes(
+        new DocumentController(new DocumentService(platform.sql, objectStore)),
+        requireAuth,
+        permit,
+      ),
+      new WhiteboardRoutes(
+        new WhiteboardController(whiteboardService),
+        requireAuth,
+        permit,
+      ),
+      new WorkspaceChatRoutes(
+        new WorkspaceChatController(workspaceChatService),
+        requireAuth,
+        permit,
+      ),
+      new WorkspaceFileRoutes(
+        new WorkspaceFileController(workspaceFileService),
+        requireAuth,
+        permit,
+      ),
+      new TeamRoutes(
+        new TeamController(new TeamService(platform.sql, mailer, config, logger, permissionService)),
+        requireAuth,
+        permit,
+      ),
+      new SprintRoutes(new SprintController(new SprintService(platform.sql)), requireAuth, permit),
+      new CalendarRoutes(new CalendarController(new CalendarService(platform.sql)), requireAuth, permit),
+      new CrmRoutes(
+        new CrmController(new CrmService(platform.sql), new CrmContactService(platform.sql), automationService),
+        requireAuth,
+        permit,
+      ),
+      new AutomationRoutes(new AutomationController(automationService), requireAuth, permit, requireWorkspaceProduct),
+      createPeopleRoutes({
+        sql: platform.sql,
+        peopleFiles: peopleFileStore,
+        permit,
+        requireAuth,
+        permissions: permissionService,
+        mailer,
+        config,
+        logger,
+        optionService,
+        invitations: invitationService,
+        outbox: platform.outbox,
+      }),
+      new OptionRoutes(new OptionController(optionService), requireAuth),
+      new MeRoutes(new MeNavController(navService), requireAuth),
+      new RequestIdMiddleware(),
+      new RequestLoggerMiddleware(logger),
+      new AuthenticateMiddleware(authService),
+      new NotFoundMiddleware(),
+      new ErrorHandlerMiddleware(logger, config),
+    );
+
+    return new CompositionRoot(
+      new Server(app, config, logger, database, redis, platform, platformBootstrap, (httpServer) => {
+        const io = attachWhiteboardRealtime(httpServer, {
+          corsOrigin: config.corsOrigin,
+          authenticate: (token) => authService.resolveAccessToken(token),
+          canJoin: (userId, workspaceId, boardId) => whiteboardService.canJoin(userId, workspaceId, boardId),
+          roleFor: (userId, workspaceId, boardId) => whiteboardService.collabRole(userId, workspaceId, boardId),
+          displayName: (userId) => whiteboardService.displayName(userId),
+        });
+        attachWorkspaceChatRealtime(io, {
+          isWorkspaceMember: (workspaceId, userId) =>
+            workspaceChatService.isWorkspaceMember(workspaceId, userId),
+          isChannelMember: (workspaceId, channelId, userId) =>
+            workspaceChatService.isChannelMember(workspaceId, channelId, userId),
+          displayName: (userId) => workspaceChatService.displayName(userId),
+          channelAudience: (channelId) => workspaceChatService.channelAudience(channelId),
+        });
+      }),
+      objectStore,
+      automationScheduler,
+    );
+  }
+
+  async start(): Promise<void> {
+    await this.objectStore.ensureReady();
+    this.automationScheduler.start();
+    await this.server.start();
+  }
+}

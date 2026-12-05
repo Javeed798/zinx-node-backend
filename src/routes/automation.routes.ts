@@ -1,0 +1,92 @@
+import { Router } from 'express';
+
+import type { AutomationController } from '../controllers/automation.controller.js';
+import type { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
+import type { RequirePermissionFactory } from '../middleware/require-permission.middleware.js';
+import type { RequireWorkspaceProductFactory } from '../middleware/require-workspace-product.middleware.js';
+import { AccessLevel } from '../rbac/access-level.js';
+
+/** Automations under `/api/v1/workspaces/:workspaceId/automations`. */
+export class AutomationRoutes {
+  readonly router: Router;
+
+  constructor(
+    controller: AutomationController,
+    requireAuth: RequireAuthMiddleware,
+    permit: RequirePermissionFactory,
+    workspaceProduct: RequireWorkspaceProductFactory,
+  ) {
+    this.router = Router({ mergeParams: true });
+    this.router.post('/hooks/:token', controller.invokeWebhook);
+    this.router.get('/forms/:token', controller.getPublicForm);
+    this.router.post('/forms/:token', controller.submitForm);
+    this.router.get('/approval-links/:token', controller.approvalLinkDecision);
+    this.router.post('/telegram/:credentialId/webhook', controller.telegramApprovalWebhook);
+
+    this.router.use(requireAuth.handler);
+    this.router.use(workspaceProduct.require('aut').handler);
+
+    const workflowsRead = permit.require('automations.workflows', AccessLevel.READ).handler;
+    const workflowsWrite = permit.require('automations.workflows', AccessLevel.WRITE).handler;
+    const workflowsUpdate = permit.require('automations.workflows', AccessLevel.UPDATE).handler;
+    const executionsRead = permit.require('automations.executions', AccessLevel.READ).handler;
+    const nodesRead = permit.require('automations.nodes', AccessLevel.READ).handler;
+
+    this.router.get('/dashboard', executionsRead, controller.dashboard);
+    this.router.get('/workflows/filtered', workflowsRead, controller.listWorkflowsFiltered);
+    this.router.post('/workflows/bulk', workflowsUpdate, controller.bulkWorkflowAction);
+
+    this.router.get('/workflows', workflowsRead, controller.listWorkflows);
+    this.router.post('/workflows', workflowsWrite, controller.createWorkflow);
+    this.router.get('/workflows/:workflowId', workflowsRead, controller.getWorkflow);
+    this.router.patch('/workflows/:workflowId', workflowsUpdate, controller.updateWorkflow);
+    this.router.delete('/workflows/:workflowId', workflowsUpdate, controller.deleteWorkflow);
+    this.router.post('/workflows/:workflowId/execute', workflowsUpdate, controller.executeWorkflow);
+    this.router.post('/workflows/:workflowId/duplicate', workflowsWrite, controller.duplicateWorkflow);
+
+    this.router.get('/executions', executionsRead, controller.listExecutions);
+    this.router.get('/executions/:executionId', executionsRead, controller.getExecution);
+    const executionsUpdate = permit.require('automations.executions', AccessLevel.UPDATE).handler;
+    this.router.post('/executions/:executionId/retry', executionsUpdate, controller.retryExecution);
+    this.router.get('/approvals', executionsRead, controller.listApprovals);
+    this.router.post('/executions/:executionId/decision', executionsUpdate, controller.decideApproval);
+
+    const credentialsRead = permit.require('automations.credentials', AccessLevel.READ).handler;
+    const credentialsWrite = permit.require('automations.credentials', AccessLevel.WRITE).handler;
+    const credentialsUpdate = permit.require('automations.credentials', AccessLevel.UPDATE).handler;
+
+    this.router.get('/credentials', credentialsRead, controller.listCredentials);
+    this.router.post('/credentials', credentialsWrite, controller.createCredential);
+    this.router.patch('/credentials/:credentialId', credentialsUpdate, controller.updateCredential);
+    this.router.delete('/credentials/:credentialId', credentialsUpdate, controller.deleteCredential);
+    this.router.post('/credentials/:credentialId/test', credentialsRead, controller.testCredential);
+
+    this.router.get('/nodes/catalog', nodesRead, controller.nodeCatalog);
+    this.router.get('/app-events', nodesRead, controller.appEventCatalog);
+    this.router.get('/usage', executionsRead, controller.usage);
+    this.router.get('/templates', workflowsRead, controller.templates);
+
+    this.router.get('/data-tables', workflowsRead, controller.listDataTables);
+    this.router.post('/data-tables', workflowsWrite, controller.createDataTable);
+
+    // Phase 1: Folders
+    this.router.get('/folders', workflowsRead, controller.listFolders);
+    this.router.post('/folders', workflowsWrite, controller.createFolder);
+    this.router.patch('/folders/:folderId', workflowsUpdate, controller.updateFolder);
+    this.router.delete('/folders/:folderId', workflowsUpdate, controller.deleteFolder);
+
+    // Phase 1: Tags
+    this.router.get('/tags', workflowsRead, controller.listTags);
+    this.router.post('/tags', workflowsWrite, controller.createTag);
+    this.router.patch('/tags/:tagId', workflowsUpdate, controller.updateTag);
+    this.router.delete('/tags/:tagId', workflowsUpdate, controller.deleteTag);
+    this.router.post('/workflows/:workflowId/tags/:tagId', workflowsUpdate, controller.addTagToWorkflow);
+    this.router.delete('/workflows/:workflowId/tags/:tagId', workflowsUpdate, controller.removeTagFromWorkflow);
+
+    // Phase 1: Versions
+    this.router.get('/workflows/:workflowId/versions', workflowsRead, controller.listVersions);
+    this.router.post('/workflows/:workflowId/versions', workflowsUpdate, controller.publishVersion);
+    this.router.get('/workflows/:workflowId/versions/:versionId', workflowsRead, controller.getVersion);
+    this.router.post('/workflows/:workflowId/versions/:versionId/restore', workflowsUpdate, controller.restoreVersion);
+  }
+}
