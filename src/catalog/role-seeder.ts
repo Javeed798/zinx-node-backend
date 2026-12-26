@@ -7,6 +7,15 @@ import type { NavNodeRepository } from '../repositories/nav-node.repository.js';
 import type { RoleNavGrantRepository } from '../repositories/role-nav-grant.repository.js';
 import type { RoleRepository } from '../repositories/role.repository.js';
 import { AccessLevel } from '../rbac/access-level.js';
+
+/** Self-service rooms every role needs so a new joiner can finish onboarding. */
+const SELF_ONBOARDING_SLUGS = new Set([
+  'people',
+  'people.my-onboarding',
+  'people.my-profile',
+  'people.documents',
+  'people.notifications',
+]);
 import {
   ORG_ADMIN_SLUGS,
   SYSTEM_ROLE_CATALOG,
@@ -55,9 +64,28 @@ export class RoleSeeder {
     const roles = await this.ensureSystemRoles(executor);
     const nodes = await this.navNodes.list(false, executor);
     const now = this.clock.now();
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const ancestorsOf = (parentId: string | null): string[] => {
+      const slugs: string[] = [];
+      for (let id = parentId; id !== null && slugs.length < 16; ) {
+        const parent = byId.get(id);
+        if (parent === undefined) break;
+        slugs.push(parent.slug);
+        id = parent.parentId;
+      }
+      return slugs;
+    };
 
     for (const role of roles) {
       if (ORG_ADMIN_SLUGS.has(role.slug)) {
+        // Owner and Admin hold every room at All. Stored (not implied) so the
+        // permission screens show the real level instead of an empty "Off".
+        for (const node of nodes) {
+          await this.grants.upsert(
+            RoleNavGrant.grant({ roleId: role.id, navNodeId: node.id, level: AccessLevel.ALL }, now),
+            executor,
+          );
+        }
         continue;
       }
 
@@ -69,7 +97,7 @@ export class RoleSeeder {
       await this.grants.deleteAllForRole(role.id, executor);
 
       for (const node of nodes) {
-        const level = effectiveGrantLevel(node.slug, definition);
+        const level = effectiveGrantLevel(node.slug, definition, ancestorsOf(node.parentId));
         if (level === null) {
           continue;
         }
@@ -86,6 +114,27 @@ export class RoleSeeder {
           executor,
         );
       }
+
+      // Everyone can reach their own onboarding, whatever specialist role they were invited with.
+      // Never lowers a level the role already has.
+      for (const node of nodes) {
+        if (!SELF_ONBOARDING_SLUGS.has(node.slug)) continue;
+        const current = effectiveGrantLevel(node.slug, definition, ancestorsOf(node.parentId));
+        if (current !== null && current >= AccessLevel.WRITE) continue;
+        await this.grants.upsert(
+          RoleNavGrant.grant({ roleId: role.id, navNodeId: node.id, level: AccessLevel.WRITE }, now),
+          executor,
+        );
+      }
+    }
+  }
+
+  /** A new signup founds the organization, so it holds the Owner role and nothing else. */
+  async assignOwnerRole(userId: string, executor?: EntityManager): Promise<void> {
+    const roles = await this.ensureSystemRoles(executor);
+    const owner = roles.find((role) => role.slug === 'owner');
+    if (owner !== undefined) {
+      await this.roles.assignUser({ userId, roleId: owner.id }, executor);
     }
   }
 
@@ -104,15 +153,12 @@ export class RoleSeeder {
     }
   }
 
-  async backfillOrgAdmins(executor?: EntityManager): Promise<void> {
-    const userIds = await this.roles.listUserIdsWithSystemSlugs(
-      [...ORG_ADMIN_SLUGS],
-      executor,
-    );
-
-    for (const userId of userIds) {
-      await this.assignAllSystemRoles(userId, executor);
-    }
+  /**
+   * Owners and admins get full access from the role itself (see PermissionService),
+   * so startup no longer piles every system role onto them. Existing assignments are kept.
+   */
+  async backfillOrgAdmins(_executor?: EntityManager): Promise<void> {
+    return;
   }
 
   async grantNodeToOrgAdmins(

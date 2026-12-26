@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import type { CrmController } from '../controllers/crm.controller.js';
+import type { CrmSalesController } from '../controllers/crm-sales.controller.js';
 import type { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
 import type { RequirePermissionFactory } from '../middleware/require-permission.middleware.js';
 import { AccessLevel } from '../rbac/access-level.js';
@@ -11,6 +12,7 @@ export class CrmRoutes {
 
   constructor(
     controller: CrmController,
+    sales: CrmSalesController,
     requireAuth: RequireAuthMiddleware,
     permit: RequirePermissionFactory,
   ) {
@@ -56,6 +58,39 @@ export class CrmRoutes {
     const companiesRead = permit.requireFamily('crm.companies', AccessLevel.READ).handler;
     const companiesWrite = permit.requireFamily('crm.companies', AccessLevel.WRITE).handler;
     const companiesUpdate = permit.requireFamily('crm.companies', AccessLevel.UPDATE).handler;
+
+    const worklistRead = permit.require('crm.accelerator.worklist', AccessLevel.READ).handler;
+    const forecastRead = permit.require('crm.deals.forecast', AccessLevel.READ).handler;
+    const sequencesRead = permit.require('crm.communication.sequences', AccessLevel.READ).handler;
+    const sequencesWrite = permit.require('crm.communication.sequences', AccessLevel.WRITE).handler;
+    const sequencesUpdate = permit.require('crm.communication.sequences', AccessLevel.UPDATE).handler;
+    const goalsRead = permit.require('crm.analytics.goals', AccessLevel.READ).handler;
+    const goalsUpdate = permit.require('crm.analytics.goals', AccessLevel.UPDATE).handler;
+    const leaderboardRead = permit.require('crm.analytics.leaderboard', AccessLevel.READ).handler;
+
+    this.router.get('/sales/hub', overviewRead, sales.hub);
+    this.router.get('/sales/worklist', worklistRead, sales.worklist);
+    this.router.get('/sales/forecast', forecastRead, sales.forecast);
+    this.router.get('/sales/deals/:dealId/insights', dealsRead, sales.dealInsights);
+    this.router.get('/sales/leads/:leadId/insights', leadsRead, sales.leadInsights);
+    this.router.post('/sales/leads/rescore', leadsUpdate, sales.rescoreLeads);
+    this.router.get('/sales/sequences', sequencesRead, sales.listSequences);
+    this.router.post('/sales/sequences', sequencesUpdate, sales.createSequence);
+    this.router.get('/sales/sequences/:sequenceId', sequencesRead, sales.getSequence);
+    this.router.patch('/sales/sequences/:sequenceId', sequencesUpdate, sales.updateSequence);
+    this.router.delete('/sales/sequences/:sequenceId', sequencesUpdate, sales.deleteSequence);
+    this.router.post('/sales/sequences/:sequenceId/enroll', sequencesWrite, sales.enroll);
+    this.router.get('/sales/enrollments', sequencesRead, sales.listEnrollments);
+    this.router.post('/sales/enrollments/:enrollmentId/action', sequencesWrite, sales.actOnEnrollment);
+    this.router.get('/sales/goals', goalsRead, sales.listGoals);
+    this.router.post('/sales/goals', goalsUpdate, sales.createGoal);
+    this.router.patch('/sales/goals/:goalId', goalsUpdate, sales.updateGoal);
+    this.router.delete('/sales/goals/:goalId', goalsUpdate, sales.deleteGoal);
+    this.router.get('/sales/leaderboard', leaderboardRead, sales.leaderboard);
+    this.router.get('/sales/deals/:dealId/stakeholders', dealsRead, sales.listStakeholders);
+    this.router.post('/sales/deals/:dealId/stakeholders', dealsUpdate, sales.addStakeholder);
+    this.router.patch('/sales/stakeholders/:stakeholderId', dealsUpdate, sales.updateStakeholder);
+    this.router.delete('/sales/stakeholders/:stakeholderId', dealsUpdate, sales.removeStakeholder);
 
     this.router.get('/search', overviewRead, controller.crmSearch);
     this.router.get('/overview', overviewRead, controller.overview);

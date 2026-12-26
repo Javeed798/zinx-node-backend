@@ -12,6 +12,8 @@ import type { NavNodeRepository } from '../repositories/nav-node.repository.js';
 import type { RoleNavGrantRepository } from '../repositories/role-nav-grant.repository.js';
 import type { RoleRepository } from '../repositories/role.repository.js';
 import type { UserRepository } from '../repositories/user.repository.js';
+import type { UserNavGrantRepository } from '../repositories/user-nav-grant.repository.js';
+import { AccessLevel } from '../rbac/access-level.js';
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { Actor } from '../types/actor.js';
 
@@ -23,6 +25,7 @@ export class RoleService {
     private readonly navNodes: NavNodeRepository,
     private readonly users: UserRepository,
     private readonly permissions: PermissionService,
+    private readonly userGrants: UserNavGrantRepository,
   ) {}
 
   async list(actor: Actor, includeDeleted = false, page?: PageQuery) {
@@ -146,8 +149,62 @@ export class RoleService {
   }
 
   async listGrants(_actor: Actor, roleId: string): Promise<RoleNavGrant[]> {
-    await this.requireRole(roleId);
+    const role = await this.requireRole(roleId);
+    if (ORG_ADMIN_SLUGS.has(role.slug)) {
+      const nodes = await this.navNodes.list(false);
+      const now = this.clock.now();
+      return nodes.map((node) =>
+        RoleNavGrant.grant({ roleId: role.id, navNodeId: node.id, level: AccessLevel.ALL }, now),
+      );
+    }
     return this.grants.listByRole(roleId);
+  }
+
+  /**
+   * What this person can actually do in each room: the highest level from any
+   * of their roles, raised by any direct grant. Owner and Admin resolve to All.
+   */
+  async effectiveAccess(
+    actor: Actor,
+    userId: string,
+  ): Promise<{ navNodeId: string; level: number; source: string }[]> {
+    const user = await this.requireUser(userId);
+    if (user.organizationId !== actor.organizationId && !actor.isSuper) {
+      throw new NotFoundError('User', userId);
+    }
+
+    const nodes = await this.navNodes.list(false);
+    const roles = await this.roles.listForUser(userId);
+    const levels = new Map<string, { level: number; source: string }>();
+
+    if (roles.some((role) => ORG_ADMIN_SLUGS.has(role.slug))) {
+      const adminRole = roles.find((role) => ORG_ADMIN_SLUGS.has(role.slug));
+      return nodes.map((node) => ({
+        navNodeId: node.id,
+        level: AccessLevel.ALL,
+        source: adminRole?.name ?? 'Admin',
+      }));
+    }
+
+    for (const role of roles) {
+      for (const grant of await this.grants.listByRole(role.id)) {
+        const current = levels.get(grant.navNodeId);
+        if (current === undefined || grant.level > current.level) {
+          levels.set(grant.navNodeId, { level: grant.level, source: role.name });
+        } else if (grant.level === current.level && !current.source.includes(role.name)) {
+          current.source = `${current.source}, ${role.name}`;
+        }
+      }
+    }
+
+    for (const grant of await this.userGrants.listByUser(userId)) {
+      const current = levels.get(grant.navNodeId);
+      if (current === undefined || grant.level > current.level) {
+        levels.set(grant.navNodeId, { level: grant.level, source: 'Direct grant' });
+      }
+    }
+
+    return [...levels.entries()].map(([navNodeId, value]) => ({ navNodeId, ...value }));
   }
 
   async listForUser(actor: Actor, userId: string): Promise<Role[]> {

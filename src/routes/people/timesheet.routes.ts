@@ -11,7 +11,7 @@ export class TimesheetRoutes {
 
   constructor(timesheets: TimesheetController, permit: RequirePermissionFactory) {
     this.router = Router({ mergeParams: true });
-    const read = permit.require(TIMESHEETS_SLUG, AccessLevel.READ).handler;
+    const read = permit.requireAny([TIMESHEETS_SLUG, 'work.timesheets'], AccessLevel.READ).handler;
     const r = this.router;
     const base = '/timesheets';
 

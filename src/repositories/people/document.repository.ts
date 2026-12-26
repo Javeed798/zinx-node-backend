@@ -113,13 +113,15 @@ export type NewDocument = {
   createdBy: string;
 };
 
+export type DocumentStats = { pending: number; verified: number; expired: number };
+
 export class DocumentRepository {
   async list(
     tx: SqlExecutor,
     workspaceId: string,
     filter: DocumentFilter,
     page: PageQuery,
-  ): Promise<{ items: DocumentRow[]; total: number }> {
+  ): Promise<{ items: DocumentRow[]; total: number; stats: DocumentStats }> {
     const params: unknown[] = [workspaceId];
     const clauses = ['d.workspace_id = $1', 'd.deleted_at IS NULL'];
     const add = (clause: string, value: unknown) => {
@@ -142,15 +144,20 @@ export class DocumentRepository {
       add(`(d.name ILIKE ? OR d.file_name ILIKE ?)`, `%${filter.search.replace(/[%_\\]/g, '\\$&')}%`);
     }
     const where = clauses.join(' AND ');
-    const totals = await tx.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM peo_documents d LEFT JOIN peo_employees e ON e.id = d.employee_id WHERE ${where}`,
+    const totals = await tx.query<{ n: number } & DocumentStats>(
+      `SELECT count(*)::int AS n,
+              count(*) FILTER (WHERE d.status IN ('pending', 'uploaded'))::int AS pending,
+              count(*) FILTER (WHERE d.status = 'verified')::int AS verified,
+              count(*) FILTER (WHERE d.status = 'expired' OR (d.status IN ('uploaded', 'verified') AND d.expires_at < current_date))::int AS expired
+         FROM peo_documents d LEFT JOIN peo_employees e ON e.id = d.employee_id WHERE ${where}`,
       params,
     );
     const items = await tx.query<DocumentRow>(
       `${SELECT} WHERE ${where} ORDER BY d.created_at DESC, d.id LIMIT ${page.pageSize} OFFSET ${page.offset}`,
       params,
     );
-    return { items, total: totals[0]?.n ?? 0 };
+    const t = totals[0];
+    return { items, total: t?.n ?? 0, stats: { pending: t?.pending ?? 0, verified: t?.verified ?? 0, expired: t?.expired ?? 0 } };
   }
 
   async find(tx: SqlExecutor, workspaceId: string, id: string): Promise<DocumentRow | null> {

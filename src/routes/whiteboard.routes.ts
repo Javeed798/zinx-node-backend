@@ -7,6 +7,8 @@ import { AccessLevel } from '../rbac/access-level.js';
 
 export class WhiteboardRoutes {
   readonly router: Router;
+  /** Token-authorised guest routes; mount before any router that applies requireAuth to all of /api/v1. */
+  readonly publicRouter: Router;
 
   constructor(
     controller: WhiteboardController,
@@ -14,9 +16,10 @@ export class WhiteboardRoutes {
     permit: RequirePermissionFactory,
   ) {
     this.router = Router();
+    this.publicRouter = Router();
 
-    this.router.get('/share/whiteboards/:token', controller.publicShare);
-    this.router.patch('/share/whiteboards/:token/document', controller.publicSave);
+    this.publicRouter.get('/share/whiteboards/:token', controller.publicShare);
+    this.publicRouter.patch('/share/whiteboards/:token/document', controller.publicSave);
 
     this.router.use(requireAuth.handler);
     const read = permit.require('work.whiteboards', AccessLevel.READ).handler;

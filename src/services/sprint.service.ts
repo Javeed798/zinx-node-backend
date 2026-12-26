@@ -39,9 +39,13 @@ export class SprintService {
 
   async overview(actor: Actor, workspaceId: string) {
     return this.sql.read(async (tx) => {
-      await this.access(tx, actor, workspaceId);
-      const active = await this.sprints.list(tx, workspaceId, { status: 'active' }, { page: 1, pageSize: 20, offset: 0 });
-      const planned = await this.sprints.list(tx, workspaceId, { status: 'planned' }, { page: 1, pageSize: 20, offset: 0 });
+      const access = await this.access(tx, actor, workspaceId);
+      const projectIds = access.seeAll
+        ? undefined
+        : await this.projects.visibleProjectIds(tx, workspaceId, actor.userId);
+      const first = { page: 1, pageSize: 20 as const, offset: 0 };
+      const active = await this.sprints.list(tx, workspaceId, { status: 'active', projectIds }, first);
+      const planned = await this.sprints.list(tx, workspaceId, { status: 'planned', projectIds }, first);
       return {
         activeCount: active.total,
         plannedCount: planned.total,

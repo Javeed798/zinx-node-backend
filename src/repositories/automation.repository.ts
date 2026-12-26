@@ -1,4 +1,5 @@
 import { IsNull } from 'typeorm';
+import { nextCronRun, scheduleRuleFromGraph } from '../services/automation-cron.js';
 
 import { orm } from '../database/orm.js';
 import { AutomationCredentialRecord } from '../persistence/automation-credential.record.js';
@@ -270,18 +271,60 @@ export class AutomationWorkflowRepository {
   }
 
   async listDueSchedules(sql: SqlExecutor, limit = 20) {
-    return sql.query<{ id: string; workspaceId: string }>(
-      `SELECT id, workspace_id AS "workspaceId"
+    return sql.query<{ id: string; workspaceId: string; scheduleCron: string | null; scheduleTimezone: string | null; nextRunAt: string | null }>(
+      `SELECT id, workspace_id AS "workspaceId", schedule_cron AS "scheduleCron",
+              schedule_timezone AS "scheduleTimezone", next_run_at AS "nextRunAt"
          FROM automation_workflows
         WHERE status = 'active' AND deleted_at IS NULL
-          AND schedule_interval_minutes IS NOT NULL
-          AND schedule_interval_minutes > 0
           AND (
-            last_scheduled_at IS NULL
-            OR last_scheduled_at + (schedule_interval_minutes || ' minutes')::interval <= now()
+            (
+              schedule_cron IS NULL
+              AND schedule_interval_minutes IS NOT NULL
+              AND schedule_interval_minutes > 0
+              AND (
+                last_scheduled_at IS NULL
+                OR last_scheduled_at + (schedule_interval_minutes || ' minutes')::interval <= now()
+              )
+            )
+            OR (schedule_cron IS NOT NULL AND (next_run_at IS NULL OR next_run_at <= now()))
           )
-        ORDER BY last_scheduled_at NULLS FIRST
+        ORDER BY COALESCE(next_run_at, last_scheduled_at) NULLS FIRST
         LIMIT ${limit}`,
+    );
+  }
+
+  /**
+   * Moves a cron schedule to its next fire time. Only succeeds when `next_run_at` still holds
+   * `expected`, so two app instances never fire the same slot.
+   */
+  async advanceCron(sql: SqlExecutor, workspaceId: string, id: string, expected: string | null, next: Date | null, fired: boolean): Promise<boolean> {
+    const rows = await sql.query<{ id: string }>(
+      `UPDATE automation_workflows
+          SET next_run_at = $4${fired ? ', last_scheduled_at = now()' : ''}
+        WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+          AND date_trunc('milliseconds', next_run_at) IS NOT DISTINCT FROM $3::timestamptz
+        RETURNING id`,
+      [workspaceId, id, expected, next],
+    );
+    return rows.length > 0;
+  }
+
+  /** Recomputes cron columns from the schedule trigger in `graph`. */
+  async syncSchedule(sql: SqlExecutor, workspaceId: string, id: string, graph?: unknown): Promise<void> {
+    let g = graph;
+    if (g === undefined) {
+      const rows = await sql.query<{ graph: unknown }>(
+        `SELECT graph FROM automation_workflows WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`,
+        [workspaceId, id],
+      );
+      g = rows[0]?.graph;
+    }
+    const rule = scheduleRuleFromGraph(g);
+    const next = rule ? nextCronRun(rule.cron, rule.timezone) : null;
+    await sql.query(
+      `UPDATE automation_workflows SET schedule_cron = $3, schedule_timezone = $4, next_run_at = $5
+        WHERE workspace_id = $1 AND id = $2`,
+      [workspaceId, id, rule?.cron ?? null, rule?.timezone ?? null, next],
     );
   }
 
@@ -309,6 +352,7 @@ export class AutomationWorkflowRepository {
         row.updatedBy ?? null,
       ],
     );
+    await this.syncSchedule(sql, String(row.workspaceId), String(row.id), row.graph ?? null);
   }
 
   async update(sql: SqlExecutor, workspaceId: string, id: string, patch: Record<string, unknown>): Promise<void> {
@@ -357,6 +401,9 @@ export class AutomationWorkflowRepository {
       `UPDATE automation_workflows SET ${sets.join(', ')} WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`,
       vals,
     );
+    if (patch.graph !== undefined || patch.status === 'active') {
+      await this.syncSchedule(sql, workspaceId, id, patch.graph);
+    }
   }
 
   async softDelete(sql: SqlExecutor, workspaceId: string, id: string): Promise<void> {
@@ -416,7 +463,7 @@ export class AutomationWorkflowRepository {
             ? 'w.last_executed_at'
             : 'w.updated_at';
     const sortDir = opts.sortDir === 'asc' ? 'ASC' : 'DESC';
-    const pageSize = opts.pageSize && opts.pageSize > 0 ? Math.min(opts.pageSize, 100) : 20;
+    const pageSize = opts.pageSize && opts.pageSize > 0 ? Math.min(opts.pageSize, 100) : 25;
     const page = opts.page && opts.page > 0 ? opts.page : 1;
     const offset = (page - 1) * pageSize;
 

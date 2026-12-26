@@ -1,5 +1,5 @@
 import cors from 'cors';
-import express, { type Express } from 'express';
+import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 
 import type { AppConfig } from './config/app-config.js';
@@ -57,6 +57,7 @@ export class App {
     authenticateMiddleware: AuthenticateMiddleware,
     notFoundMiddleware: NotFoundMiddleware,
     errorHandlerMiddleware: ErrorHandlerMiddleware,
+    extraMounts: readonly { path: string; router: Router }[] = [],
   ) {
     this.instance = express();
     this.mountMiddleware(
@@ -65,6 +66,8 @@ export class App {
       requestLoggerMiddleware,
       authenticateMiddleware,
     );
+    // Before the `/api/v1` routers, which apply staff auth to everything beneath them.
+    for (const mount of extraMounts) this.instance.use(mount.path, mount.router);
     this.mountRoutes(
       healthRoutes,
       authRoutes,
@@ -96,6 +99,10 @@ export class App {
     authenticateMiddleware: AuthenticateMiddleware,
   ): void {
     this.instance.disable('x-powered-by');
+    // Behind a load balancer, `req.ip` must be the client, not the proxy, or per-IP limits and
+    // audit IPs collapse onto one address. TRUST_PROXY: hop count, `true`, or a subnet list.
+    const trustProxy = process.env.TRUST_PROXY?.trim();
+    if (trustProxy) this.instance.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true' ? true : trustProxy);
     this.instance.use(helmet());
     this.instance.use(
       cors({
@@ -103,7 +110,15 @@ export class App {
         credentials: true,
       }),
     );
-    this.instance.use(express.json({ limit: '20mb' }));
+    // Payment webhooks are signed over the exact bytes received, so those requests keep their raw body.
+    this.instance.use(
+      express.json({
+        limit: '20mb',
+        verify: (req, _res, buf) => {
+          if (req.url?.startsWith('/api/v1/public/payments/webhooks/')) (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        },
+      }),
+    );
     this.instance.use(requestIdMiddleware.handler);
     this.instance.use(requestLoggerMiddleware.handler);
     this.instance.use(authenticateMiddleware.handler);
@@ -139,6 +154,8 @@ export class App {
     this.instance.use('/api/v1/workspaces', workspaceRoutes.router);
     this.instance.use('/api/v1/rbac', rbacRoutes.router);
     this.instance.use('/api/v1/invitations', invitationRoutes.router);
+    this.instance.use('/api/v1', whiteboardRoutes.publicRouter);
+    this.instance.use('/api/v1', teamRoutes.publicRouter);
     this.instance.use('/api/v1', projectRoutes.router);
     this.instance.use('/api/v1', documentRoutes.router);
     this.instance.use('/api/v1', whiteboardRoutes.router);

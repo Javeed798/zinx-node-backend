@@ -71,3 +71,28 @@ export const updateProfileBodySchema = z
   });
 
 export type UpdateProfileBody = z.infer<typeof updateProfileBodySchema>;
+
+const totpCode = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code');
+const recoveryCode = z.string().trim().min(8).max(20);
+
+export const mfaLoginBodySchema = z
+  .object({
+    challengeToken: z.string().min(20).max(200),
+    code: totpCode.optional(),
+    recoveryCode: recoveryCode.optional(),
+  })
+  .strict()
+  .refine((b) => Boolean(b.code) !== Boolean(b.recoveryCode), { message: 'Send either a code or a recovery code', path: ['code'] });
+
+export const mfaChallengeBodySchema = z.object({ challengeToken: z.string().min(20).max(200) }).strict();
+
+export const mfaEnrollBodySchema = z.object({ challengeToken: z.string().min(20).max(200), code: totpCode }).strict();
+
+export const mfaPasswordBodySchema = z.object({ password: z.string().min(1) }).strict();
+
+export const mfaCodeBodySchema = z.object({ code: totpCode }).strict();
+
+export const mfaDisableBodySchema = z
+  .object({ password: z.string().min(1), code: totpCode.optional(), recoveryCode: recoveryCode.optional() })
+  .strict()
+  .refine((b) => Boolean(b.code) !== Boolean(b.recoveryCode), { message: 'Send either a code or a recovery code', path: ['code'] });

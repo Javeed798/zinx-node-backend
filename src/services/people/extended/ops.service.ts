@@ -40,6 +40,7 @@ import {
 } from '../../../repositories/people/extended/ops.repository.js';
 import { TimeEmployeeRepository } from '../../../repositories/people/time/time-employee.repository.js';
 import type { Actor } from '../../../types/actor.js';
+import { peopleEvents } from '../people-events.js';
 import { ExtendedAccess, toCsv, type ListScopeMode } from './extended-access.js';
 
 export const CONTRACTS_SLUG = 'people.contracts';
@@ -719,6 +720,7 @@ export class PolicyService {
         throw new ValidationError({ policyId: 'Policy is not published' });
       }
       await this.repo.acknowledge(tx, randomUUID(), workspaceId, id, employeeId);
+      await peopleEvents.emit(tx, { type: 'policy.acknowledged', workspaceId, employeeId, actorUserId: actor.userId, policyId: id });
     });
     return this.get(actor, workspaceId, id);
   }
@@ -844,6 +846,7 @@ export class LearningService {
       }
       const updated = await this.repo.complete(tx, workspaceId, id, employeeId);
       if (!updated) throw new ValidationError({ courseId: 'Enroll before marking complete' });
+      await peopleEvents.emit(tx, { type: 'course.completed', workspaceId, employeeId, actorUserId: actor.userId, courseId: id });
     });
     return this.get(actor, workspaceId, id);
   }

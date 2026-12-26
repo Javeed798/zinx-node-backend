@@ -31,7 +31,7 @@ export class NavNodeRepository extends BaseRepository<
 
   async findBySlug(slug: string, executor?: EntityManager): Promise<NavNode | null> {
     const row = await this.manager(executor).findOne(NavNodeRecord, {
-      where: { slug, deletedAt: IsNull() },
+      where: { slug: slug.trim().toLowerCase(), deletedAt: IsNull() },
     });
 
     return row === null ? null : this.mapper.toDomain(row);

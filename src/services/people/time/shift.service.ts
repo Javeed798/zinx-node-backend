@@ -32,6 +32,26 @@ export class ShiftService {
     private readonly notifier: PeopleNotifier,
   ) {}
 
+  /** Employee exit: rota after the last working day is removed, and open swap requests dropped. */
+  async endForExit(tx: SqlExecutor, workspaceId: string, employeeId: string, lastDay: string): Promise<number> {
+    const trimmed = await tx.query(
+      `UPDATE peo_shift_assignments SET end_date = $3::date
+        WHERE workspace_id = $1 AND employee_id = $2 AND start_date <= $3::date AND end_date > $3::date
+        RETURNING id`,
+      [workspaceId, employeeId, lastDay],
+    );
+    const removed = await tx.query(
+      `DELETE FROM peo_shift_assignments WHERE workspace_id = $1 AND employee_id = $2 AND start_date > $3::date RETURNING id`,
+      [workspaceId, employeeId, lastDay],
+    );
+    await tx.query(
+      `UPDATE peo_shift_swaps SET status = 'cancelled', updated_at = now()
+        WHERE workspace_id = $1 AND status = 'pending' AND requester_id = $2`,
+      [workspaceId, employeeId],
+    );
+    return trimmed.length + removed.length;
+  }
+
   async list(actor: Actor, workspaceId: string) {
     return this.sql.read(async (tx) => {
       await this.access.access.scope(tx, actor, workspaceId, SHIFTS_SLUG);

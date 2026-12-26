@@ -24,5 +24,5 @@ export function slackWebhookFromSecret(secret: Record<string, unknown> | null): 
 }
 
 export async function testSlackWebhook(webhookUrl: string): Promise<void> {
-  await slackIncomingWebhookPost(webhookUrl, { text: 'Zinx Automations — connection test OK' });
+  await slackIncomingWebhookPost(webhookUrl, { text: 'Holqen Automations — connection test OK' });
 }

@@ -20,6 +20,44 @@ import type { Actor } from '../types/actor.js';
 
 type SerializedMessage = Record<string, unknown>;
 
+type CallActivity = { callEvent: 'started' | 'joined' | 'ended' | 'missed' | 'declined'; mode: 'voice' | 'video'; durationSec?: number; callId?: string };
+
+const CALL_EVENTS = new Set(['started', 'joined', 'ended', 'missed', 'declined']);
+
+function callActivity(metadata: unknown): CallActivity | null {
+  if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const m = metadata as Record<string, unknown>;
+  if (typeof m.callEvent !== 'string' || !CALL_EVENTS.has(m.callEvent)) return null;
+  if (m.mode !== 'voice' && m.mode !== 'video') return null;
+  const durationSec = typeof m.durationSec === 'number' && Number.isFinite(m.durationSec) && m.durationSec >= 0
+    ? Math.min(Math.round(m.durationSec), 86_400)
+    : undefined;
+  const callId = typeof m.callId === 'string' ? m.callId.slice(0, 100) : undefined;
+  return { callEvent: m.callEvent as CallActivity['callEvent'], mode: m.mode, durationSec, callId };
+}
+
+function callActivityText(call: CallActivity, who: string): string {
+  const kind = call.mode === 'video' ? 'Video call' : 'Voice call';
+  const noun = call.mode === 'video' ? 'video' : 'voice';
+  switch (call.callEvent) {
+    case 'started':
+      return `${who} started a ${noun} call`;
+    case 'joined':
+      return `${who} joined the ${noun} call`;
+    case 'declined':
+      return `${who} declined the ${noun} call`;
+    case 'missed':
+      return `${kind} · no answer`;
+    case 'ended': {
+      const sec = call.durationSec ?? 0;
+      if (sec <= 0) return `${kind} ended`;
+      const m = Math.floor(sec / 60);
+      const r = sec % 60;
+      return `${kind} ended · ${sec < 60 ? `${sec}s` : r > 0 ? `${m}m ${r}s` : `${m}m`}`;
+    }
+  }
+}
+
 export class WorkspaceChatService {
   private readonly chat = new WorkspaceChatRepository();
 
@@ -285,12 +323,26 @@ export class WorkspaceChatService {
         threadRootId = parent.threadRootId ?? parent.id;
       }
 
+      let content = body.content.trim() || attachmentFallback;
+      if (body.contentType === 'SYSTEM') {
+        const call = callActivity(metadata);
+        if (call === null) {
+          throw new AppError('VALIDATION_FAILED', 'Only call activity can be posted as a system message', 422);
+        }
+        const [me] = await tx.query<{ name: string }>(
+          `SELECT trim(first_name || ' ' || last_name) AS name FROM core_users WHERE id = $1`,
+          [actor.userId],
+        );
+        content = callActivityText(call, me?.name || 'Someone');
+        metadata = { ...call, who: me?.name ?? null };
+      }
+
       const id = randomUUID();
       await this.chat.insertMessage(tx, {
         id,
         channelId,
         authorId: actor.userId,
-        content: body.content.trim() || attachmentFallback,
+        content,
         contentType: body.contentType,
         title: body.title ?? null,
         metadata,

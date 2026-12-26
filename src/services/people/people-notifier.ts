@@ -109,6 +109,7 @@ export class PeopleNotifier {
             OR EXISTS (
               SELECT 1 FROM core_role_nav_grants g
                 JOIN core_user_roles ur ON ur.role_id = g.role_id AND ur.user_id = u.id
+                JOIN core_roles rl ON rl.id = g.role_id AND rl.deleted_at IS NULL
                 JOIN core_nav_nodes n ON n.id = g.nav_node_id AND n.deleted_at IS NULL
                WHERE n.slug = $2 AND g.level >= 500)
             OR EXISTS (

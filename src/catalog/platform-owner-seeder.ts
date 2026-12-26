@@ -71,7 +71,7 @@ export class PlatformOwnerSeeder {
       if (livingOrganization === null) {
         const organization = Organization.create(
           {
-            name: 'Zinx',
+            name: 'Holqen',
             type: 'company',
             memberCount: 1,
             ownerUserId: user.id,

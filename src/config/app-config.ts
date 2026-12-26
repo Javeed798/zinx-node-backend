@@ -63,6 +63,17 @@ const AppConfigSchema = z.object({
   SMTP_PASS: z.string().min(1).optional(),
   MAIL_FROM: z.string().min(1).optional(),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
+  API_PUBLIC_URL: z.string().url().optional(),
+  STRIPE_API_BASE: z.string().url().optional(),
+  RAZORPAY_API_BASE: z.string().url().optional(),
+  PAYU_MERCHANT_KEY: optionalEnvString(),
+  PAYU_MERCHANT_SALT: optionalEnvString(),
+  PAYU_ENV: z.enum(['test', 'prod']).default('test'),
+  PAYU_BASE_URL: z.string().url().optional(),
+  PAYU_INFO_URL: z.string().url().optional(),
+  PAYU_STUB: z.enum(['true', 'false']).optional(),
+  PAYU_S2S_CARDS: z.enum(['true', 'false']).default('false'),
+  BILLING_GST_PERCENT: z.coerce.number().min(0).max(40).default(18),
   INVITATION_TTL_SECONDS: z.coerce.number().int().min(3600).default(604_800),
   PLATFORM_OWNER_EMAIL: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
@@ -117,6 +128,20 @@ export class AppConfig {
     readonly minioBucket: string,
     readonly minioAccessKey: string,
     readonly minioSecretKey: string,
+    readonly apiPublicUrl: string,
+    /** Provider API roots; overridable so tests can point at a stand-in. */
+    readonly stripeApiBase: string,
+    readonly razorpayApiBase: string,
+    readonly billingGstPercent: number,
+    readonly payu: {
+      merchantKey: string;
+      merchantSalt: string;
+      env: 'test' | 'prod';
+      paymentBase?: string;
+      infoBase?: string;
+      stub: boolean;
+      s2sCards: boolean;
+    },
   ) {}
 
   static load(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -152,7 +177,7 @@ export class AppConfig {
       data.SMTP_SECURE,
       data.SMTP_USER,
       data.SMTP_PASS,
-      data.MAIL_FROM ?? (data.SMTP_USER ? `Zinx <${data.SMTP_USER}>` : 'Zinx <no-reply@zinx.local>'),
+      data.MAIL_FROM ?? (data.SMTP_USER ? `Holqen <${data.SMTP_USER}>` : 'Holqen <no-reply@holqen.local>'),
       data.FRONTEND_URL.replace(/\/$/, ''),
       data.INVITATION_TTL_SECONDS,
       data.PLATFORM_OWNER_EMAIL,
@@ -166,6 +191,21 @@ export class AppConfig {
       data.MINIO_BUCKET,
       data.MINIO_ACCESS_KEY,
       data.MINIO_SECRET_KEY,
+      (data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`).replace(/\/$/, ''),
+      (data.STRIPE_API_BASE ?? 'https://api.stripe.com').replace(/\/$/, ''),
+      (data.RAZORPAY_API_BASE ?? 'https://api.razorpay.com').replace(/\/$/, ''),
+      data.BILLING_GST_PERCENT,
+      {
+        merchantKey: data.PAYU_MERCHANT_KEY ?? (data.NODE_ENV === 'production' ? '' : 'stub-key'),
+        merchantSalt: data.PAYU_MERCHANT_SALT ?? (data.NODE_ENV === 'production' ? '' : 'stub-salt'),
+        env: data.PAYU_ENV,
+        paymentBase: data.PAYU_BASE_URL,
+        infoBase: data.PAYU_INFO_URL,
+        stub:
+          data.PAYU_STUB === 'true' ||
+          (data.PAYU_STUB !== 'false' && data.NODE_ENV !== 'production' && !data.PAYU_MERCHANT_KEY),
+        s2sCards: data.PAYU_S2S_CARDS === 'true',
+      },
     );
   }
 

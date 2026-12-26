@@ -25,6 +25,7 @@ import { AttendanceSettingsService } from '../services/people/time/attendance-se
 import { OvertimeService } from '../services/people/time/overtime.service.js';
 import { ShiftSwapService } from '../services/people/time/shift-swap.service.js';
 import { ShiftService } from '../services/people/time/shift.service.js';
+import { exitParticipants } from '../services/people/employee-exit.js';
 import { TimeAccess } from '../services/people/time/time-access.js';
 import { TimesheetService } from '../services/people/time/timesheet.service.js';
 import type { EmployeeService } from '../services/people/employee.service.js';
@@ -58,6 +59,13 @@ export function createTimeModule(deps: {
   const swaps = new ShiftSwapService(sql, access, notifier);
   const timesheets = new TimesheetService(sql, access, notifier);
   const overtime = new OvertimeService(sql, access, notifier);
+  exitParticipants.register({
+    name: 'people.shifts',
+    async onExit(tx, ctx) {
+      const changed = await shifts.endForExit(tx, ctx.workspaceId, ctx.employeeId, ctx.leaveDate);
+      return changed ? { step: 'shifts', done: changed, summary: `Rota cleared after ${ctx.leaveDate}.` } : null;
+    },
+  });
 
   const routers = [
     new AttendanceRoutes(

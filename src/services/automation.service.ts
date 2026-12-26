@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import type {
+  CopilotDraftBody,
   CreateCredentialBody,
   CreateFolderBody,
   CreateTagBody,
@@ -14,6 +15,7 @@ import type {
 } from '../dtos/automation.schema.js';
 import { AUTOMATION_TEMPLATES } from '../catalog/automation-templates.js';
 import { AuthorizationError } from '../errors/authorization-error.js';
+import { DomainError } from '../errors/domain-error.js';
 import { NotFoundError } from '../errors/not-found-error.js';
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
@@ -30,10 +32,17 @@ import {
 import { AutomationDataTableRepository } from '../repositories/automation-data-table.repository.js';
 import { AutomationEventSubscriptionRepository } from '../repositories/automation-event-subscription.repository.js';
 import {
+  AutomationAuditRepository,
+  AutomationKvRepository,
+  AutomationVariableRepository,
+} from '../repositories/automation-platform.repository.js';
+import {
   AUTOMATION_APP_EVENT_CATALOG,
   appEventKeysFromGraph,
   graphAcceptsAppEvent,
 } from './automation-app-events.js';
+import { appNodeCatalog } from './automation-app-connectors.js';
+import { nextCronRun, nextCronRuns, scheduleRuleFromNode } from './automation-cron.js';
 import { verifyApprovalDecisionToken } from './automation-approval-tokens.js';
 import { dispatchExternalApprovalNotifications } from './automation-external-approval.js';
 import {
@@ -49,7 +58,8 @@ import {
   connectorNodesForProducts,
 } from './automation-connectors.js';
 import { decryptJson, encryptJson } from './automation-crypto.js';
-import { aiCredFromSecret, testAiModel } from './automation-ai.js';
+import { aiCredFromSecret, testAiModel, type AiModelCred } from './automation-ai.js';
+import { draftWorkflow } from './automation-copilot.js';
 import {
   executeWorkflowGraph,
   type AutomationExecutorDeps,
@@ -63,6 +73,8 @@ import {
 const MAX_SUBWORKFLOW_DEPTH = 5;
 import type { WorkspaceProductService } from './workspace-product.service.js';
 import type { Actor } from '../types/actor.js';
+import type { AutomationOpsService, WebhookInvokeMeta } from './automation-ops.service.js';
+import { redactValue } from './automation-redact.js';
 
 const DEFAULT_GRAPH: WorkflowGraph = {
   nodes: [],
@@ -83,6 +95,14 @@ export class AutomationService {
   private readonly folders = new AutomationFolderRepository();
   private readonly tags = new AutomationTagRepository();
   private readonly versions = new AutomationVersionRepository();
+  private readonly kv = new AutomationKvRepository();
+  private readonly variableRepo = new AutomationVariableRepository();
+  private readonly auditRepo = new AutomationAuditRepository();
+  private ops: AutomationOpsService | null = null;
+
+  bindOps(ops: AutomationOpsService) {
+    this.ops = ops;
+  }
 
   constructor(
     private readonly sql: UnitOfWork,
@@ -130,20 +150,34 @@ export class AutomationService {
         createdBy: actor.userId,
         updatedBy: actor.userId,
       });
+      if (body.status === 'active') {
+        const graph = (body.graph ?? DEFAULT_GRAPH) as WorkflowGraph;
+        const tokens: Record<string, unknown> = {};
+        if (graphUsesTriggerType(graph, 'trigger.webhook')) tokens.webhookToken = newWebhookToken();
+        if (graphUsesTriggerType(graph, 'trigger.form')) tokens.formToken = newWebhookToken();
+        if (Object.keys(tokens).length) await this.workflows.update(tx, workspaceId, id, tokens);
+      }
     });
     const created = await this.getWorkflow(actor, workspaceId, id);
     await this.syncEventSubscriptions(workspaceId, id, created.graph as WorkflowGraph, created.status);
+    await this.audit(actor, workspaceId, 'workflow.created', { type: 'workflow', id, name: created.name });
     return created;
   }
 
   async updateWorkflow(actor: Actor, workspaceId: string, workflowId: string, body: UpdateWorkflowBody) {
     await this.requireAutomationsProduct(workspaceId);
+    if (body.status === 'active' && this.ops) await this.ops.assertCanActivate(workspaceId, workflowId);
+    let previousStatus: string | null = null;
     await this.sql.run(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
       const existing = await this.workflows.find(tx, workspaceId, workflowId);
       if (existing === null) throw new NotFoundError('Workflow', workflowId);
+      previousStatus = existing.status;
 
       const patch: Record<string, unknown> = { ...body, updatedBy: actor.userId };
+      if (body.settings !== undefined) {
+        patch.settings = { ...existing.settings, ...body.settings };
+      }
       if (body.scheduleIntervalMinutes !== undefined) {
         patch.scheduleIntervalMinutes = body.scheduleIntervalMinutes;
       }
@@ -160,6 +194,17 @@ export class AutomationService {
     });
     const updated = await this.getWorkflow(actor, workspaceId, workflowId);
     await this.syncEventSubscriptions(workspaceId, workflowId, updated.graph as WorkflowGraph, updated.status);
+    const statusChanged = body.status !== undefined && body.status !== previousStatus;
+    const action = statusChanged
+      ? body.status === 'active'
+        ? 'workflow.activated'
+        : body.status === 'archived'
+          ? 'workflow.archived'
+          : 'workflow.deactivated'
+      : 'workflow.updated';
+    await this.audit(actor, workspaceId, action, { type: 'workflow', id: workflowId, name: updated.name }, {
+      fields: Object.keys(body),
+    });
     return updated;
   }
 
@@ -173,6 +218,7 @@ export class AutomationService {
       await this.eventSubs.deleteForWorkflow(tx, workflowId);
       await this.workflows.softDelete(tx, workspaceId, workflowId);
     });
+    await this.audit(actor, workspaceId, 'workflow.deleted', { type: 'workflow', id: workflowId });
   }
 
   async listExecutions(actor: Actor, workspaceId: string, workflowId: string | null, page: PageQuery) {
@@ -199,6 +245,7 @@ export class AutomationService {
     return this.runWorkflow({
       workspaceId,
       workflowId,
+      workflowName: workflow.name,
       graph: workflow.graph as WorkflowGraph,
       mode: 'manual',
       triggerData: body.triggerData ?? {},
@@ -358,19 +405,32 @@ export class AutomationService {
         ? { ...l, status: 'success' as const, finishedAt: decidedAt, output: json }
         : l,
     );
-    const next = graph.edges.find(
-      (e) => e.source === waiting.nodeId && e.sourceHandle === (approved ? 'true' : 'false'),
-    );
-
     const resumeStartMs = Date.now();
     const result = await executeWorkflowGraph(
       graph,
       {},
-      await this.executorDeps(workspaceId, meta.startedBy, 0),
-      { mode: 'manual', resume: { fromNodeId: next?.target ?? null, context, priorLogs: logs } },
+      await this.executorDeps(workspaceId, meta.startedBy, 0, wf.id),
+      {
+        mode: 'manual',
+        executionId,
+        workflow: { id: wf.id, name: wf.name },
+        variables: await this.variableMap(workspaceId),
+        resume: {
+          afterNodeId: waiting.nodeId,
+          handle: approved ? 'true' : 'false',
+          context,
+          priorLogs: logs,
+          pending: waiting.pending,
+        },
+      },
     );
     const resumeDurationMs = Date.now() - resumeStartMs;
     await this.persistResult(workspaceId, prior.workflowId, executionId, result, resumeDurationMs);
+    if (result.error) {
+      void this.runErrorWorkflow(workspaceId, prior.workflowId, executionId, prior.mode, result).catch(
+        () => undefined,
+      );
+    }
     if (result.waiting) {
       void this.notifyExternalApprovalWait(workspaceId, executionId, graph, result.waiting).catch(() => undefined);
     }
@@ -393,38 +453,83 @@ export class AutomationService {
   }
 
   async retryExecution(actor: Actor, workspaceId: string, executionId: string) {
+    return this.replayExecution(actor, workspaceId, executionId);
+  }
+
+  async replayExecution(actor: Actor, workspaceId: string, executionId: string, fromNodeId?: string) {
     const prior = await this.getExecution(actor, workspaceId, executionId);
     const workflow = await this.getWorkflow(actor, workspaceId, prior.workflowId);
     const full = prior as ExecutionRow & { triggerData?: Record<string, unknown> };
-    const triggerData = full.triggerData && typeof full.triggerData === 'object' ? full.triggerData : {};
+    const triggerData = full.triggerData && typeof full.triggerData === 'object' ? (full.triggerData as Record<string, unknown>) : {};
+    const logs = ((prior.runData as { logs?: NodeRunLog[] } | null)?.logs ?? []) as NodeRunLog[];
+    const failed = logs.find((l) => l.status === 'error');
+    const resumeNode = fromNodeId ?? failed?.nodeId;
+    const priorOutput = failed
+      ? logs.filter((l) => l.status === 'success').at(-1)?.output
+      : null;
     return this.runWorkflow({
       workspaceId,
       workflowId: prior.workflowId,
+      workflowName: workflow.name,
       graph: workflow.graph as WorkflowGraph,
-      mode:
-        prior.mode === 'webhook' ||
-        prior.mode === 'schedule' ||
-        prior.mode === 'form' ||
-        prior.mode === 'app-event'
-          ? prior.mode
-          : 'manual',
+      mode: 'replay',
       triggerData,
       startedBy: actor.userId,
+      resumeFrom:
+        resumeNode && priorOutput && typeof priorOutput === 'object'
+          ? {
+              fromNodeId: resumeNode,
+              context: { items: [priorOutput as Record<string, unknown>], json: priorOutput as Record<string, unknown> },
+              priorLogs: logs.filter((l) => l.nodeId !== resumeNode),
+            }
+          : undefined,
     });
   }
 
-  async invokeWebhook(workspaceId: string, token: string, payload: Record<string, unknown>) {
+  async invokeApi(workspaceId: string, workflowId: string, payload: Record<string, unknown>, mode: 'api' | 'mcp') {
     await this.requireAutomationsProduct(workspaceId);
-    const workflow = await this.sql.read(async (tx) => this.workflows.findByWebhookToken(tx, workspaceId, token));
-    if (workflow === null) throw new NotFoundError('Webhook', token);
+    const workflow = await this.sql.read(async (tx) => this.workflows.find(tx, workspaceId, workflowId));
+    if (workflow === null || workflow.status !== 'active') throw new NotFoundError('Workflow', workflowId);
     return this.runWorkflow({
       workspaceId,
       workflowId: workflow.id,
+      workflowName: workflow.name,
+      graph: workflow.graph as WorkflowGraph,
+      mode,
+      triggerData: payload,
+      startedBy: workflow.createdBy,
+    });
+  }
+
+  async invokeWebhook(
+    workspaceId: string,
+    token: string,
+    payload: Record<string, unknown>,
+    meta?: WebhookInvokeMeta,
+  ) {
+    await this.requireAutomationsProduct(workspaceId);
+    const workflow = await this.sql.read(async (tx) => this.workflows.findByWebhookToken(tx, workspaceId, token));
+    if (workflow === null) throw new NotFoundError('Webhook', token);
+    let idempotencyKey: string | null = null;
+    if (this.ops && meta) {
+      const gate = await this.ops.assertWebhookAllowed(workspaceId, workflow.id, meta);
+      idempotencyKey = gate.idempotencyKey;
+      if (gate.replayExecutionId) {
+        const prior = await this.sql.read((tx) => this.executions.find(tx, workspaceId, gate.replayExecutionId!));
+        if (prior) return prior;
+      }
+    }
+    const run = await this.runWorkflow({
+      workspaceId,
+      workflowId: workflow.id,
+      workflowName: workflow.name,
       graph: workflow.graph as WorkflowGraph,
       mode: 'webhook',
       triggerData: payload,
       startedBy: workflow.createdBy,
     });
+    if (this.ops && idempotencyKey) await this.ops.attachReceipt(workspaceId, workflow.id, idempotencyKey, run.id);
+    return run;
   }
 
   async getPublicForm(workspaceId: string, token: string) {
@@ -458,6 +563,7 @@ export class AutomationService {
     return this.runWorkflow({
       workspaceId,
       workflowId: workflow.id,
+      workflowName: workflow.name,
       graph,
       mode: 'form',
       triggerData: { ...normalized, submittedAt: new Date().toISOString() },
@@ -474,12 +580,34 @@ export class AutomationService {
     });
   }
 
+  async copilotDraft(actor: Actor, workspaceId: string, body: CopilotDraftBody) {
+    await this.requireAutomationsProduct(workspaceId);
+    const credentials = await this.sql.read(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      return this.credentials.list(tx, workspaceId);
+    });
+    const summaries = credentials.map((c) => ({ id: c.id, name: c.name, type: c.type }));
+    let ai: AiModelCred | null = null;
+    if (body.useAi !== false) {
+      const aiCredId = body.credentialId ?? summaries.find((c) => c.type === 'aiModel')?.id;
+      if (aiCredId) ai = aiCredFromSecret(await this.resolveCredentialSecret(workspaceId, aiCredId));
+    }
+    const { items: events } = await this.appEventCatalog(actor, workspaceId);
+    return draftWorkflow({
+      prompt: body.prompt,
+      credentials: summaries,
+      appEvents: events.map((e) => e.key),
+      ai,
+    });
+  }
+
   async appEventCatalog(_actor: Actor, workspaceId: string) {
     await this.requireAutomationsProduct(workspaceId);
     const enabled = await this.enabledProductSet(workspaceId);
     const items = AUTOMATION_APP_EVENT_CATALOG.filter((row) => {
       if (row.module === 'crm') return enabled.has('crm');
       if (row.module === 'wrk') return enabled.has('wrk');
+      if (row.module === 'scm') return enabled.has('scm');
       return true;
     });
     return { items };
@@ -503,6 +631,7 @@ export class AutomationService {
         await this.runWorkflow({
           workspaceId,
           workflowId: target.workflowId,
+          workflowName: wf.name,
           graph: wf.graph as WorkflowGraph,
           mode: 'app-event',
           triggerData: { event: eventKey, ...payload },
@@ -525,20 +654,54 @@ export class AutomationService {
   /** Called by the in-process scheduler; returns count of workflows started. */
   async runDueSchedules(): Promise<number> {
     const due = await this.sql.read(async (tx) => this.workflows.listDueSchedules(tx));
+    let started = 0;
     for (const row of due) {
       const wf = await this.sql.read(async (tx) => this.workflows.find(tx, row.workspaceId, row.id));
       if (!wf) continue;
-      await this.sql.run(async (tx) => this.workflows.touchScheduled(tx, row.workspaceId, row.id));
+      if (row.scheduleCron) {
+        let next: Date | null = null;
+        try {
+          next = nextCronRun(row.scheduleCron, row.scheduleTimezone ?? 'UTC');
+        } catch {
+          next = null;
+        }
+        const fire = row.nextRunAt !== null;
+        const claimed = await this.sql.run(async (tx) =>
+          this.workflows.advanceCron(tx, row.workspaceId, row.id, row.nextRunAt, next, fire),
+        );
+        if (!claimed || !fire) continue;
+      } else {
+        await this.sql.run(async (tx) => this.workflows.touchScheduled(tx, row.workspaceId, row.id));
+      }
+      started++;
       await this.runWorkflow({
         workspaceId: row.workspaceId,
         workflowId: row.id,
+        workflowName: wf.name,
         graph: wf.graph as WorkflowGraph,
         mode: 'schedule',
-        triggerData: { scheduledAt: new Date().toISOString() },
+        triggerData: {
+          scheduledAt: new Date().toISOString(),
+          ...(row.scheduleCron ? { cron: row.scheduleCron, timezone: row.scheduleTimezone ?? 'UTC', slot: row.nextRunAt } : {}),
+        },
         startedBy: wf.createdBy,
       });
     }
-    return due.length;
+    return started;
+  }
+
+  /** Next fire times for a schedule trigger config, for the editor preview. */
+  async previewSchedule(actor: Actor, workspaceId: string, config: Record<string, unknown>) {
+    await this.requireAutomationsProduct(workspaceId);
+    await this.sql.read(async (tx) => this.requireMember(tx, actor, workspaceId));
+    let rule;
+    try {
+      rule = scheduleRuleFromNode(config);
+    } catch (error) {
+      throw new DomainError('INVALID_SCHEDULE', error instanceof Error ? error.message : 'Invalid schedule');
+    }
+    if (!rule) return { cron: null, timezone: null, next: [] };
+    return { ...rule, next: nextCronRuns(rule.cron, rule.timezone, 5).map((d) => d.toISOString()) };
   }
 
   async listCredentials(actor: Actor, workspaceId: string) {
@@ -564,6 +727,9 @@ export class AutomationService {
         data,
         createdBy: actor.userId,
       });
+    });
+    await this.audit(actor, workspaceId, 'credential.created', { type: 'credential', id, name: body.name }, {
+      credentialType: body.type ?? 'generic',
     });
     return this.sql.read(async (tx) => {
       const row = await this.credentials.find(tx, workspaceId, id);
@@ -591,6 +757,7 @@ export class AutomationService {
         body.host !== undefined ||
         body.database !== undefined ||
         body.botToken !== undefined ||
+        body.apiSecret !== undefined ||
         body.fromEmail !== undefined ||
         body.fromName !== undefined ||
         body.webhookUrl !== undefined
@@ -600,6 +767,7 @@ export class AutomationService {
       }
       await this.credentials.update(tx, workspaceId, id, patch);
     });
+    await this.audit(actor, workspaceId, 'credential.updated', { type: 'credential', id, name: body.name ?? null });
     return this.sql.read(async (tx) => {
       const row = await this.credentials.find(tx, workspaceId, id);
       if (!row) throw new NotFoundError('Credential', id);
@@ -616,6 +784,7 @@ export class AutomationService {
       }
       await this.credentials.softDelete(tx, workspaceId, id);
     });
+    await this.audit(actor, workspaceId, 'credential.deleted', { type: 'credential', id });
   }
 
   async usage(actor: Actor, workspaceId: string) {
@@ -819,6 +988,12 @@ export class AutomationService {
         description: 'Start when another workflow runs this one as a sub-workflow.',
       },
       {
+        type: 'trigger.error',
+        label: 'When a workflow fails',
+        group: 'Triggers',
+        description: 'Error handler: start when a workflow that points here in its settings fails.',
+      },
+      {
         type: 'action.data.compression',
         label: 'Compression',
         group: 'Data transformation',
@@ -968,6 +1143,25 @@ export class AutomationService {
         group: 'Action in an app',
         description: 'Send a message or wait for response with a workspace bot token.',
       },
+      { type: 'flow.filter', label: 'Filter (only continue if)', group: 'Flow', description: 'Stop this branch quietly unless conditions match.' },
+      { type: 'flow.dedupe', label: 'Only new items', group: 'Flow', description: 'Remember keys across runs and skip ones already seen.' },
+      { type: 'flow.lookup', label: 'Lookup table', group: 'Flow', description: 'Map a value to another using a small table.' },
+      { type: 'flow.rateLimit', label: 'Rate limit', group: 'Flow', description: 'Allow at most N runs per time window.' },
+      { type: 'action.storage', label: 'Storage', group: 'Data transformation', description: 'Get, set, increment or append workspace key-value data.' },
+      { type: 'action.digest', label: 'Digest', group: 'Data transformation', description: 'Collect items and release them together by count or age.' },
+      { type: 'action.format.text', label: 'Format text', group: 'Data transformation', description: 'Case, trim, extract email/URL/number, split, slugify and more.' },
+      { type: 'action.format.number', label: 'Format number', group: 'Data transformation', description: 'Formulas, rounding, currency and percentages.' },
+      { type: 'action.format.date', label: 'Format date', group: 'Data transformation', description: 'Format, add, subtract, diff, time zones and business days.' },
+      { type: 'action.validate', label: 'Validate data', group: 'Data transformation', description: 'Check required fields, emails, URLs and ranges; route invalid data.' },
+      { type: 'action.rss.read', label: 'Read RSS feed', group: 'Action in an app', description: 'Fetch RSS or Atom items, optionally only new ones.' },
+      { type: 'ai.chain.classify', label: 'Classify text', group: 'AI', description: 'Pick a category with AI and route to a branch per category.' },
+      { type: 'ai.chain.translate', label: 'Translate', group: 'AI', description: 'Translate text into another language with AI.' },
+      { type: 'trigger.poll', label: 'Poll HTTP', group: 'Triggers', description: 'Fetch a URL on a schedule and start only when the payload changes.' },
+      { type: 'action.graphql', label: 'GraphQL', group: 'Core', description: 'Run a GraphQL query or mutation against an HTTP endpoint.' },
+      { type: 'action.crypto.hmac', label: 'HMAC sign', group: 'Data transformation', description: 'Sign a payload with HMAC SHA-256 or SHA-512.' },
+      { type: 'action.crypto.jwt', label: 'JWT', group: 'Data transformation', description: 'Create or decode a signed JWT.' },
+      { type: 'action.custom.call', label: 'Custom connector', group: 'Action in an app', description: 'Call an operation on a workspace custom connector.' },
+      { type: 'human.slackApproval', label: 'Slack approval', group: 'Human in the loop', description: 'Pause the run and post an approval request; resume from the inbox.' },
     ];
     const enabled = await this.enabledProductSet(workspaceId);
     const connectors = connectorNodesForProducts(enabled).map((n) => ({
@@ -979,7 +1173,7 @@ export class AutomationService {
           ? 'Create a CRM lead when the CRM module is licensed.'
           : 'Create a Work task when the Work module is licensed.',
     }));
-    return { nodes: [...core, ...connectors] };
+    return { nodes: [...core, ...connectors, ...appNodeCatalog()] };
   }
 
   /* ── Phase 1: Dashboard ─────────────────────────────────────── */
@@ -997,8 +1191,13 @@ export class AutomationService {
       const recentExecutions = await this.executions.list(tx, workspaceId, null, 5, 0);
       const recentWorkflows = await this.workflows.list(tx, workspaceId, 5, 0);
       return {
-        workflows: workflowCounts,
-        executions: { ...executionCounts, successRate },
+        totalWorkflows: workflowCounts.total,
+        activeWorkflows: workflowCounts.active,
+        inactiveWorkflows: workflowCounts.total - workflowCounts.active,
+        totalExecutions: executionCounts.total,
+        successfulExecutions: executionCounts.success,
+        failedExecutions: executionCounts.error,
+        successRate,
         recentExecutions: recentExecutions.items,
         recentWorkflows: recentWorkflows.items,
       };
@@ -1164,6 +1363,10 @@ export class AutomationService {
       );
       await this.workflows.setActiveVersionId(tx, workspaceId, workflowId, versionId);
     });
+    await this.audit(actor, workspaceId, 'workflow.published', { type: 'workflow', id: workflowId }, {
+      versionId,
+      comment,
+    });
     return this.sql.read(async (tx) => {
       const row = await this.versions.find(tx, workflowId, versionId);
       if (!row) throw new NotFoundError('Version', versionId);
@@ -1209,6 +1412,7 @@ export class AutomationService {
       });
       await this.workflows.setActiveVersionId(tx, workspaceId, workflowId, versionId);
     });
+    await this.audit(actor, workspaceId, 'workflow.restored', { type: 'workflow', id: workflowId }, { versionId });
     return this.getWorkflow(actor, workspaceId, workflowId);
   }
 
@@ -1248,6 +1452,7 @@ export class AutomationService {
       await this.requireMember(tx, actor, workspaceId);
       await this.workflows.bulkUpdateStatus(tx, workspaceId, workflowIds, status);
     });
+    await this.audit(actor, workspaceId, `workflows.bulk_${action}`, { type: 'workflow' }, { workflowIds });
   }
 
   async bulkDeleteWorkflows(actor: Actor, workspaceId: string, workflowIds: string[]) {
@@ -1256,10 +1461,21 @@ export class AutomationService {
       await this.requireMember(tx, actor, workspaceId);
       await this.workflows.bulkDelete(tx, workspaceId, workflowIds);
     });
+    await this.audit(actor, workspaceId, 'workflows.bulk_delete', { type: 'workflow' }, { workflowIds });
   }
 
   private credentialPayload(body: Partial<CreateCredentialBody>): Record<string, unknown> {
     const type = body.type ?? 'apiKey';
+    if (type.startsWith('app:')) {
+      return {
+        type,
+        apiKey: body.apiKey ?? '',
+        apiSecret: body.apiSecret ?? '',
+        username: body.username ?? '',
+        password: body.password ?? '',
+        baseUrl: body.baseUrl ?? '',
+      };
+    }
     if (type === 'basic') {
       return { type: 'basic', username: body.username ?? '', password: body.password ?? '' };
     }
@@ -1407,7 +1623,7 @@ export class AutomationService {
   approvalLinkRedirectHtml(decision: 'approved' | 'rejected'): string {
     const label = decision === 'approved' ? 'Approved' : 'Rejected';
     const desk = `${this.frontendUrl.replace(/\/$/, '')}`;
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${label}</title></head><body><p>Decision recorded: ${label}.</p><p>You can close this tab or return to <a href="${desk}">Zinx</a>.</p></body></html>`;
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${label}</title></head><body><p>Decision recorded: ${label}.</p><p>You can close this tab or return to <a href="${desk}">Holqen</a>.</p></body></html>`;
   }
 
   private async persistResult(
@@ -1418,14 +1634,16 @@ export class AutomationService {
     durationMs?: number,
   ) {
     const status = result.error ? 'error' : result.waiting ? 'waiting' : 'success';
+    const keys = this.ops ? await this.ops.redactKeys(workspaceId) : [];
+    const runData = {
+      logs: redactValue(result.logs, keys),
+      output: redactValue(result.context.json, keys),
+      ...(result.waiting ? { waiting: result.waiting } : {}),
+    };
     await this.sql.run(async (tx) => {
       await this.executions.finish(tx, workspaceId, executionId, {
         status,
-        runData: {
-          logs: result.logs,
-          output: result.context.json,
-          ...(result.waiting ? { waiting: result.waiting } : {}),
-        },
+        runData,
         errorMessage: result.error ?? null,
       });
       if (durationMs !== undefined) {
@@ -1435,19 +1653,50 @@ export class AutomationService {
         await this.workflows.incrementExecutionCount(tx, workspaceId, workflowId, status === 'success');
       }
     });
+    if (this.ops && (status === 'success' || status === 'error')) {
+      const wf = await this.sql.read((tx) => this.workflows.find(tx, workspaceId, workflowId));
+      void this.ops
+        .onRunFinished({
+          workspaceId,
+          workflowId,
+          workflowName: wf?.name ?? '',
+          executionId,
+          status,
+          error: result.error ?? null,
+          failedNodeId: result.failedNodeId ?? null,
+          durationMs,
+        })
+        .catch(() => undefined);
+    }
   }
 
   private async executorDeps(
     workspaceId: string,
     startedBy: string | null,
     depth: number,
+    workflowId?: string,
   ): Promise<AutomationExecutorDeps> {
     const enabled = await this.enabledProductSet(workspaceId);
     const connectorDeps = buildConnectorExecutorDeps(workspaceId, enabled, (fn) => this.sql.run(fn), startedBy);
+    const kv = this.kv;
     return {
       workspaceId,
+      workflowId,
       ...connectorDeps,
+      kv: {
+        get: (ns, key) => this.sql.read((tx) => kv.get(tx, workspaceId, ns, key)),
+        set: (ns, key, value, ttl) => this.sql.run((tx) => kv.set(tx, workspaceId, ns, key, value, ttl ?? null)),
+        delete: (ns, key) => this.sql.run((tx) => kv.delete(tx, workspaceId, ns, key)),
+        increment: (ns, key, by, ttl) => this.sql.run((tx) => kv.increment(tx, workspaceId, ns, key, by, ttl ?? null)),
+        append: (ns, key, value, max) => this.sql.run((tx) => kv.append(tx, workspaceId, ns, key, value, max ?? 1000)),
+      },
       resolveCredential: (credentialId) => this.resolveCredentialSecret(workspaceId, credentialId),
+      runCustomConnector: this.ops
+        ? (connectorId, operationKey, payload) =>
+            this.ops!.runCustomConnector(workspaceId, connectorId, operationKey, payload, (id) =>
+              this.resolveCredentialSecret(workspaceId, id),
+            )
+        : undefined,
       dataTable: {
         insertRow: async (tableId, data) =>
           this.sql.run(async (tx) => {
@@ -1494,8 +1743,8 @@ export class AutomationService {
         const result = await executeWorkflowGraph(
           child.graph as WorkflowGraph,
           payload,
-          await this.executorDeps(workspaceId, startedBy, depth + 1),
-          { mode: 'subworkflow' },
+          await this.executorDeps(workspaceId, startedBy, depth + 1, child.id),
+          { mode: 'subworkflow', workflow: { id: child.id, name: child.name }, variables: await this.variableMap(workspaceId) },
         );
         if (result.error) throw new Error(`Sub-workflow "${child.name}" failed: ${result.error}`);
         if (result.waiting) throw new Error(`Sub-workflow "${child.name}" cannot pause for approval`);
@@ -1504,16 +1753,80 @@ export class AutomationService {
     };
   }
 
+  /**
+   * Hands a failed production run to the workflow chosen in `settings.errorWorkflowId`.
+   * Manual test runs are skipped so editing a workflow never pages anyone.
+   */
+  private async runErrorWorkflow(
+    workspaceId: string,
+    workflowId: string,
+    executionId: string,
+    mode: string,
+    result: ExecuteGraphResult,
+  ) {
+    if (mode === 'manual' || mode === 'error') return;
+    const failed = await this.sql.read(async (tx) => this.workflows.find(tx, workspaceId, workflowId));
+    const handlerId = failed?.settings?.errorWorkflowId;
+    if (!failed || typeof handlerId !== 'string' || !handlerId || handlerId === workflowId) return;
+    const handler = await this.sql.read(async (tx) => this.workflows.find(tx, workspaceId, handlerId));
+    if (!handler || handler.status === 'archived') return;
+    const failedNode = (failed.graph as WorkflowGraph).nodes.find((n) => n.id === result.failedNodeId);
+    const failedLabel = failedNode?.data?.label;
+    await this.runWorkflow({
+      workspaceId,
+      workflowId: handler.id,
+      workflowName: handler.name,
+      graph: handler.graph as WorkflowGraph,
+      mode: 'error',
+      triggerData: {
+        workflow: { id: failed.id, name: failed.name },
+        execution: {
+          id: executionId,
+          mode,
+          url: `${this.frontendUrl.replace(/\/$/, '')}/automations/executions/${executionId}`,
+        },
+        error: {
+          message: result.error ?? 'Unknown error',
+          nodeId: result.failedNodeId ?? null,
+          nodeName: typeof failedLabel === 'string' ? failedLabel : (failedNode?.type ?? null),
+        },
+        failedAt: new Date().toISOString(),
+      },
+      startedBy: handler.createdBy,
+    });
+  }
+
   private async runWorkflow(input: {
     workspaceId: string;
     workflowId: string;
+    workflowName?: string;
     graph: WorkflowGraph;
     mode: ExecutionMode;
     triggerData: Record<string, unknown>;
     startedBy: string | null;
     stopAtNodeId?: string;
+    resumeFrom?: {
+      fromNodeId: string;
+      context: { items: unknown[]; json: Record<string, unknown> };
+      priorLogs: NodeRunLog[];
+    };
   }) {
     await this.assertRunBudget(input.workspaceId);
+    if (this.ops) await this.ops.assertConcurrency(input.workspaceId);
+    let graph = input.graph;
+    if (this.ops) {
+      const live = await this.ops.productionGraph(input.workspaceId, input.workflowId, input.mode);
+      if (live) graph = live;
+      const pins = await this.ops.pinMap(input.workflowId);
+      if (Object.keys(pins).length > 0) {
+        graph = {
+          ...graph,
+          nodes: graph.nodes.map((n) =>
+            pins[n.id] ? { ...n, data: { ...(n.data ?? {}), pinnedInput: pins[n.id] } } : n,
+          ),
+        };
+      }
+    }
     const executionId = randomUUID();
     await this.sql.run(async (tx) => {
       await this.executions.insert(tx, {
@@ -1530,14 +1843,26 @@ export class AutomationService {
 
     const startMs = Date.now();
     const result = await executeWorkflowGraph(
-      input.graph,
+      graph,
       input.triggerData,
-      await this.executorDeps(input.workspaceId, input.startedBy, 0),
-      { mode: input.mode, stopAtNodeId: input.stopAtNodeId },
+      await this.executorDeps(input.workspaceId, input.startedBy, 0, input.workflowId),
+      {
+        mode: input.mode,
+        stopAtNodeId: input.stopAtNodeId,
+        resume: input.resumeFrom,
+        executionId,
+        workflow: { id: input.workflowId, name: input.workflowName ?? '' },
+        variables: await this.variableMap(input.workspaceId),
+      },
     );
     const durationMs = Date.now() - startMs;
 
     await this.persistResult(input.workspaceId, input.workflowId, executionId, result, durationMs);
+    if (result.error && input.mode !== 'error' && !input.stopAtNodeId) {
+      void this.runErrorWorkflow(input.workspaceId, input.workflowId, executionId, input.mode, result).catch(
+        () => undefined,
+      );
+    }
     if (result.waiting) {
       void this.notifyExternalApprovalWait(
         input.workspaceId,
@@ -1552,6 +1877,32 @@ export class AutomationService {
       if (!row) throw new NotFoundError('Execution', executionId);
       return row;
     });
+  }
+
+  private async variableMap(workspaceId: string): Promise<Record<string, string>> {
+    return this.sql.read((tx) => this.variableRepo.asMap(tx, workspaceId));
+  }
+
+  private async audit(
+    actor: Actor | null,
+    workspaceId: string,
+    action: string,
+    entity: { type: string; id?: string | null; name?: string | null },
+    details: Record<string, unknown> = {},
+  ): Promise<void> {
+    await this.sql
+      .run((tx) =>
+        this.auditRepo.record(tx, {
+          workspaceId,
+          actorId: actor?.userId ?? null,
+          action,
+          entityType: entity.type,
+          entityId: entity.id ?? null,
+          entityName: entity.name ?? null,
+          details,
+        }),
+      )
+      .catch(() => undefined);
   }
 
   private async enabledProductSet(workspaceId: string): Promise<Set<ProductKey>> {

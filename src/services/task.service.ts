@@ -106,14 +106,17 @@ export class TaskService {
           title: `New comment on ${task.name}`,
           body,
           actorId: actor.userId,
-          actionUrl: null,
+          actionUrl: await this.taskUrl(tx, workspaceId, projectId, taskId),
           metadata: { taskId, projectId },
         });
       }
-      return { comments: (await this.tasks.listComments(tx, taskId)).map((row) => ({
-        ...row,
-        createdAt: row.createdAt.toISOString(),
-      })) };
+      return {
+        id,
+        comments: (await this.tasks.listComments(tx, taskId)).map((row) => ({
+          ...row,
+          createdAt: row.createdAt.toISOString(),
+        })),
+      };
     });
   }
 
@@ -158,7 +161,7 @@ export class TaskService {
       await this.options.requireOption(tx, actor, input.statusId, 'status');
       await this.options.requireOption(tx, actor, input.priorityId, 'priority');
       const parentId = await this.parentOrNull(tx, projectId, input.parentId ?? null);
-      const assigneeId = await this.memberOrNull(tx, projectId, input.assigneeId ?? null);
+      const assigneeId = await this.memberOrNull(tx, projectId, input.assigneeId ?? null, actor.userId);
       const customFields = await this.customFields.validate(
         workspaceId,
         'task',
@@ -188,6 +191,14 @@ export class TaskService {
         throw new NotFoundError('Task', id);
       }
       if (assigneeId !== null) {
+        await tx.query(
+          `INSERT INTO prj_task_assignees (task_id, user_id, assigned_by)
+           VALUES ($1, $2, $3)
+           ON CONFLICT DO NOTHING`,
+          [id, assigneeId, actor.userId],
+        );
+      }
+      if (assigneeId !== null) {
         await this.notifications.emit(tx, {
           workspaceId,
           event: 'task_assigned',
@@ -195,7 +206,7 @@ export class TaskService {
           title: `Task assigned: ${created.name}`,
           body: created.description ?? undefined,
           actorId: actor.userId,
-          actionUrl: null,
+          actionUrl: await this.taskUrl(tx, workspaceId, projectId, created.id),
           metadata: { taskId: created.id, projectId },
         });
       }
@@ -228,7 +239,7 @@ export class TaskService {
           : current.parentId;
       const assigneeId =
         input.assigneeId !== undefined
-          ? await this.memberOrNull(tx, projectId, input.assigneeId)
+          ? await this.memberOrNull(tx, projectId, input.assigneeId, actor.userId)
           : current.assigneeId;
       const assignedBy =
         assigneeId === null ? null : assigneeId === current.assigneeId ? current.assignedBy : actor.userId;
@@ -271,6 +282,22 @@ export class TaskService {
         throw new NotFoundError('Task', taskId);
       }
       const updated = await this.requireTask(tx, projectId, taskId);
+      if (assigneeId !== current.assigneeId) {
+        if (current.assigneeId !== null) {
+          await tx.query(`DELETE FROM prj_task_assignees WHERE task_id = $1 AND user_id = $2`, [
+            taskId,
+            current.assigneeId,
+          ]);
+        }
+        if (assigneeId !== null) {
+          await tx.query(
+            `INSERT INTO prj_task_assignees (task_id, user_id, assigned_by)
+             VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING`,
+            [taskId, assigneeId, actor.userId],
+          );
+        }
+      }
       if (assigneeId !== null && assigneeId !== current.assigneeId) {
         await this.notifications.emit(tx, {
           workspaceId,
@@ -279,6 +306,7 @@ export class TaskService {
           title: `Task assigned: ${updated.name}`,
           body: updated.description ?? undefined,
           actorId: actor.userId,
+          actionUrl: await this.taskUrl(tx, workspaceId, projectId, updated.id),
           metadata: { taskId: updated.id, projectId },
         });
       }
@@ -369,6 +397,7 @@ export class TaskService {
   ): Promise<CheckRow> {
     return this.sql.run(async (tx) => {
       await this.visible(tx, actor, workspaceId, projectId);
+      await this.requireTask(tx, projectId, taskId);
       const checks = await this.tasks.listChecks(tx, taskId);
       const current = checks.find((item) => item.id === checkId);
       if (current === undefined) {
@@ -398,6 +427,7 @@ export class TaskService {
   ): Promise<void> {
     const removed = await this.sql.run(async (tx) => {
       await this.visible(tx, actor, workspaceId, projectId);
+      await this.requireTask(tx, projectId, taskId);
       return this.tasks.deleteCheck(tx, taskId, checkId);
     });
     if (!removed) {
@@ -418,10 +448,19 @@ export class TaskService {
     if (project === null) {
       throw new NotFoundError('Project', projectId);
     }
-    if (!privileged && !(await this.projects.isProjectMember(tx, projectId, actor.userId))) {
+    if (!privileged && !(await this.projects.canOpenProject(tx, projectId, actor.userId))) {
       throw new NotFoundError('Project', projectId);
     }
     return project;
+  }
+
+  private async taskUrl(tx: SqlExecutor, workspaceId: string, projectId: string, taskId: string): Promise<string | null> {
+    const rows = await tx.query<{ organizationId: string }>(
+      `SELECT organization_id AS "organizationId" FROM core_workspaces WHERE id = $1`,
+      [workspaceId],
+    );
+    const org = rows[0]?.organizationId;
+    return org ? `/org/${org}/w/${workspaceId}/work/projects/${projectId}/tasks/${taskId}` : null;
   }
 
   private async requireTask(tx: SqlExecutor, projectId: string, taskId: string): Promise<TaskRow> {
@@ -453,8 +492,21 @@ export class TaskService {
       throw new ConflictError('TASK_PARENT', 'A task cannot contain itself');
     }
     const parent = await this.tasks.find(tx, projectId, parentId);
-    if (parent === null || parent.parentId !== null) {
-      throw new ConflictError('TASK_PARENT', 'Subtasks can only sit under a top-level task');
+    if (parent === null) {
+      throw new ConflictError('TASK_PARENT', 'Parent task was not found');
+    }
+    let cursor: string | null = parent.id;
+    let depth = 0;
+    while (cursor !== null) {
+      if (cursor === selfId) {
+        throw new ConflictError('TASK_PARENT', 'A task cannot contain itself');
+      }
+      depth += 1;
+      if (depth > 8) {
+        throw new ConflictError('TASK_PARENT', 'Subtasks can nest at most eight levels');
+      }
+      const row = await this.tasks.find(tx, projectId, cursor);
+      cursor = row?.parentId ?? null;
     }
     return parent.id;
   }
@@ -463,12 +515,18 @@ export class TaskService {
     tx: SqlExecutor,
     projectId: string,
     userId: string | null,
+    actorUserId: string,
   ): Promise<string | null> {
     if (userId === null) {
       return null;
     }
-    if (!(await this.projects.isProjectMember(tx, projectId, userId))) {
-      throw new AuthorizationError('FORBIDDEN', 'Assign tasks only to people on this project');
+    // Workspace admins can open a project without being on its roster.
+    // Self-assign must still work for the person who already passed visible().
+    if (userId === actorUserId) {
+      return userId;
+    }
+    if (!(await this.projects.canOpenProject(tx, projectId, userId))) {
+      throw new AuthorizationError('FORBIDDEN', 'Assign tasks only to people on this project or its teams');
     }
     return userId;
   }

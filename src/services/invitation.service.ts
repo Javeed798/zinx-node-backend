@@ -1,4 +1,5 @@
 import type { Clock } from '../common/clock.js';
+import { ORG_ADMIN_SLUGS } from '../catalog/system-roles.js';
 import type { Logger } from '../common/logger.js';
 import type { AppConfig } from '../config/app-config.js';
 import type { Database } from '../database/database.js';
@@ -29,6 +30,10 @@ import type { Actor } from '../types/actor.js';
 import type { AuthService, AuthenticatedResult } from './auth.service.js';
 import type { WorkspacePolicyGuard } from './workspace-policy-guard.js';
 import type { WorkspaceSettingsReader } from './workspace-settings-reader.js';
+import type { EmployeeLinkService } from './people/employee-link.service.js';
+import type { EntitlementService } from '../billing/entitlement.service.js';
+
+type OnboardingStarter = (actor: Actor, workspaceId: string, employeeId: string) => Promise<unknown>;
 
 export interface InvitationView {
   readonly invitation: Invitation;
@@ -61,7 +66,52 @@ export class InvitationService {
     private readonly outbox: OutboxRelay,
     private readonly settingsReader: WorkspaceSettingsReader,
     private readonly policy: WorkspacePolicyGuard,
+    private readonly employees: EmployeeLinkService,
+    private readonly entitlements: EntitlementService | null = null,
   ) {}
+
+  private startOnboarding: OnboardingStarter | null = null;
+
+  /** Wired after the People module exists (it is built after this service). */
+  bindOnboarding(starter: OnboardingStarter): void {
+    this.startOnboarding = starter;
+  }
+
+  /**
+   * One employee row per invited workspace, in `pending`, plus the default
+   * onboarding. Until HR completes that onboarding the person can sign in but
+   * only reach their onboarding pages.
+   */
+  private async linkEmployees(
+    actor: Actor,
+    user: { id: string; email: string; firstName: string; lastName: string },
+    roleName: string,
+    workspaces: readonly Workspace[],
+  ): Promise<void> {
+    for (const workspace of workspaces) {
+      try {
+        const employeeId = await this.employees.ensure({
+          organizationId: workspace.organizationId ?? actor.organizationId ?? '',
+          workspaceId: workspace.id,
+          userId: user.id,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          jobTitle: roleName,
+          status: 'pending',
+          createdBy: actor.userId,
+        });
+        if (this.startOnboarding !== null && (await this.employees.onboardingHold(user.id, workspace.id))) {
+          await this.startOnboarding(actor, workspace.id, employeeId);
+        }
+      } catch (error) {
+        this.logger.error(
+          { err: error instanceof Error ? error.message : String(error), userId: user.id, workspaceId: workspace.id },
+          'employee link failed after invite',
+        );
+      }
+    }
+  }
 
   async list(actor: Actor, page?: PageQuery) {
     this.assertCanInvite(actor);
@@ -158,6 +208,7 @@ export class InvitationService {
       await this.invitations.save(invitation, manager);
     });
 
+    await this.linkEmployees(actor, createdUser, role.name, workspaces);
     return { userId: createdUser.id };
   }
 
@@ -172,6 +223,7 @@ export class InvitationService {
   ): Promise<InvitationView> {
     this.assertCanInvite(actor);
     const organizationId = this.requireOrganizationId(actor);
+    if (this.entitlements) await this.entitlements.requireSeat(organizationId);
     const email = User.assertEmail(input.email);
     const orgProfile = await this.settingsReader.profileForOrganization(organizationId);
     this.policy.assertInviteEmail(orgProfile, email);
@@ -271,6 +323,7 @@ export class InvitationService {
       await this.invitations.save(invitation, manager);
     });
 
+    await this.linkEmployees(actor, createdUser, role.name, workspaces);
     await this.sendInviteEmail(email, token, workspaces[0]?.name ?? 'the workspace');
     return this.toView(invitation);
   }
@@ -311,6 +364,7 @@ export class InvitationService {
       { firstName: input.firstName, lastName: input.lastName },
       this.clock,
     );
+    await this.employees.renameFromUser(user.id, user.firstName, user.lastName);
     user.replacePasswordHash(await this.hasher.hash(input.newPassword), this.clock);
     invitation.accept(this.clock);
 
@@ -341,6 +395,27 @@ export class InvitationService {
     return this.auth.issueSessionForUser(user, meta);
   }
 
+  async resend(actor: Actor, id: string): Promise<InvitationView> {
+    this.assertCanInvite(actor);
+    const organizationId = this.requireOrganizationId(actor);
+    const invitation = await this.invitations.findById(id);
+
+    if (invitation === null || invitation.organizationId !== organizationId) {
+      throw new NotFoundError('Invitation', id);
+    }
+
+    const token = randomToken();
+    invitation.reissue(
+      { tokenHash: hashToken(token), ttlSeconds: this.config.invitationTtlSeconds },
+      this.clock,
+    );
+    await this.invitations.save(invitation);
+
+    const view = await this.toView(invitation);
+    await this.sendInviteEmail(invitation.email, token, view.workspaces[0]?.name ?? 'the workspace');
+    return view;
+  }
+
   async revoke(actor: Actor, id: string): Promise<InvitationView> {
     this.assertCanInvite(actor);
     const organizationId = this.requireOrganizationId(actor);
@@ -351,7 +426,17 @@ export class InvitationService {
     }
 
     invitation.revoke(this.clock);
-    await this.invitations.save(invitation);
+    const invitee = invitation.createdUserId === null ? null : await this.users.findById(invitation.createdUserId);
+    const scramble = invitee !== null && invitee.passwordHash === invitation.passwordHash
+      ? await this.hasher.hash(randomToken())
+      : null;
+    await this.database.transaction(async (manager) => {
+      await this.invitations.save(invitation, manager);
+      if (invitee !== null && scramble !== null) {
+        invitee.replacePasswordHash(scramble, this.clock);
+        await this.users.save(invitee, manager);
+      }
+    });
     return this.toView(invitation);
   }
 
@@ -376,6 +461,10 @@ export class InvitationService {
       !actor.isSuper
     ) {
       throw new NotFoundError('Role', roleId);
+    }
+
+    if (ORG_ADMIN_SLUGS.has(role.slug) && !actor.isOrgAdmin && !actor.isSuper) {
+      throw new AuthorizationError('ROLE_NOT_ASSIGNABLE', 'Only organization admins can invite someone as an admin');
     }
 
     return role;
@@ -423,7 +512,7 @@ export class InvitationService {
     try {
       await this.mailer.send({
         to,
-        subject: `You are invited to ${workspaceName} on Zinx`,
+        subject: `You are invited to ${workspaceName} on Holqen`,
         text: [
           `You have a seat waiting in ${workspaceName}.`,
           `Open this link to accept and set your password:`,

@@ -553,13 +553,26 @@ export class CrmService {
     const id = randomUUID();
     await this.sql.run(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
+      if (body.companyId && (await this.companies.find(tx, workspaceId, body.companyId)) === null) {
+        throw new NotFoundError('Company', body.companyId);
+      }
+      if (body.contactId && (await this.contacts.find(tx, workspaceId, body.contactId)) === null) {
+        throw new NotFoundError('Contact', body.contactId);
+      }
+      if (body.pipelineId) {
+        const owned = await tx.query(
+          `SELECT 1 FROM crm_pipelines WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`,
+          [body.pipelineId, workspaceId],
+        );
+        if (!owned.length) throw new NotFoundError('Pipeline', body.pipelineId);
+      }
       const pipeline = body.pipelineId
         ? { id: body.pipelineId }
         : await this.ensureDefaultPipeline(tx, workspaceId);
       const stages = await this.pipelines.listStages(tx, pipeline.id);
       const stageId = body.stageId ?? stages.find((s) => !s.isWon && !s.isLost)?.id;
-      if (!stageId) throw new ConflictError('NO_STAGE', 'No valid stage');
-      const stage = stages.find((s) => s.id === stageId)!;
+      const stage = stages.find((s) => s.id === stageId);
+      if (!stageId || !stage) throw new ConflictError('NO_STAGE', 'No valid stage');
       await this.deals.insert(tx, {
         id,
         workspaceId,
@@ -733,6 +746,9 @@ export class CrmService {
         ...body,
         ownerUserId: body.ownerUserId ?? actor.userId,
       });
+      if (body.status === 'done') {
+        await this.activities.update(tx, workspaceId, id, { completedAt: new Date().toISOString() });
+      }
     });
     return { id };
   }
@@ -1091,6 +1107,14 @@ export class CrmService {
   async updateInvoiceStatus(actor: Actor, workspaceId: string, invoiceId: string, body: UpdateInvoiceStatusBody) {
     await this.sql.run(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
+      const billed = await tx.query(
+        `SELECT 1 FROM crm_invoices i WHERE i.id = $1 AND i.workspace_id = $2
+            AND (i.sales_order_id IS NOT NULL OR EXISTS (SELECT 1 FROM sls_payments p WHERE p.invoice_id = i.id))`,
+        [invoiceId, workspaceId],
+      );
+      if (billed.length > 0) {
+        throw new ConflictError('CRM_INVOICE_MANAGED_IN_SALES', 'This invoice is billed from a sales order; issue, void and record payments in Sales → Invoices');
+      }
       await this.invoices.updateStatus(tx, workspaceId, invoiceId, body.status);
     });
     return { ok: true };

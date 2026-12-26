@@ -98,9 +98,7 @@ export const createExpenseBodySchema = z.object({
 });
 export type CreateExpenseBody = z.output<typeof createExpenseBodySchema>;
 
-export const updateExpenseBodySchema = createExpenseBodySchema.partial().extend({
-  status: z.enum(['draft', 'submitted', 'approved', 'rejected', 'reimbursed']).optional(),
-});
+export const updateExpenseBodySchema = createExpenseBodySchema.partial();
 export type UpdateExpenseBody = z.output<typeof updateExpenseBodySchema>;
 
 export const financeDecisionSchema = decisionBodySchema;

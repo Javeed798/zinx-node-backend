@@ -1,23 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import { evaluateCondition, renderTemplate, resolvePath } from './automation-expressions.js';
+
 export type RunJson = Record<string, unknown>;
 
 export function interpolateString(json: RunJson, template: string): string {
-  return template.replace(/\{\{\s*\$json\.([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, key: string) =>
-    String(json[key] ?? ''),
-  );
+  return renderTemplate(template, json);
 }
 
 export function resolveJsonPath(json: RunJson, path: string): unknown {
-  if (!path) return undefined;
-  const clean = path.startsWith('$json.') ? path.slice(6) : path;
-  const parts = clean.split('.');
-  let cur: unknown = json;
-  for (const p of parts) {
-    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
-    cur = (cur as Record<string, unknown>)[p];
-  }
-  return cur;
+  return resolvePath(json, path);
 }
 
 export function applyTemplateValue(json: RunJson, raw: unknown): unknown {
@@ -82,30 +74,11 @@ export function resolveHeaderMap(raw: unknown, json: RunJson): Record<string, st
   return out;
 }
 
-function evalItemCondition(actual: unknown, op: string, expected: unknown): boolean {
-  switch (op) {
-    case 'equals':
-      return String(actual ?? '') === String(expected ?? '');
-    case 'not_equals':
-      return String(actual ?? '') !== String(expected ?? '');
-    case 'contains':
-      return String(actual ?? '').includes(String(expected ?? ''));
-    case 'gt':
-      return Number(actual ?? 0) > Number(expected ?? 0);
-    case 'lt':
-      return Number(actual ?? 0) < Number(expected ?? 0);
-    case 'exists':
-      return actual !== undefined && actual !== null && String(actual).length > 0;
-    default:
-      return Boolean(actual);
-  }
-}
-
 export function filterItems(items: unknown[], field: string, operator: string, value: unknown): unknown[] {
   return items.filter((item) => {
     const rec = item && typeof item === 'object' ? (item as RunJson) : { value: item };
     const actual = resolveJsonPath(rec, field);
-    return evalItemCondition(actual, operator, value);
+    return evaluateCondition(actual, operator, value);
   });
 }
 

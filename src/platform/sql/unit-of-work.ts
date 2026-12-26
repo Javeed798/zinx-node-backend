@@ -23,15 +23,18 @@ export abstract class UnitOfWork {
     readOnly: boolean,
   ): Promise<T> {
     const client = await this.acquire();
-    const sql = this.decorate(new PgSqlSession(client));
+    const session = new PgSqlSession(client);
+    const sql = this.decorate(session);
 
     try {
       await client.query(readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
       const result = await work(sql);
+      await session.drain();
       await client.query('COMMIT');
       return result;
     } catch (error) {
       try {
+        await session.drain();
         await client.query('ROLLBACK');
       } catch {
         // The original error is the one that matters.

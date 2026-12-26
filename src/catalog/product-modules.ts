@@ -10,6 +10,11 @@ export const PRODUCT_KEYS = [
   'svc',
   'fin',
   'ins',
+  'scm',
+  'mfg',
+  'sls',
+  'pos',
+  'shp',
 ] as const;
 
 export type ProductKey = (typeof PRODUCT_KEYS)[number];
@@ -64,6 +69,26 @@ export const PRODUCT_MODULES: Record<ProductKey, ProductModuleDef> = {
     sidebarSlug: 'insights',
     routePrefix: '/insights',
   },
+  scm: {
+    key: 'scm',
+    name: 'Supply Chain',
+    sidebarSlug: 'supply',
+    routePrefix: '/supply',
+  },
+  mfg: {
+    key: 'mfg',
+    name: 'Manufacturing',
+    sidebarSlug: 'manufacturing',
+    routePrefix: '/manufacturing',
+  },
+  sls: {
+    key: 'sls',
+    name: 'Sales',
+    sidebarSlug: 'sales',
+    routePrefix: '/sales',
+  },
+  pos: { key: 'pos', name: 'Point of Sale', sidebarSlug: 'pos', routePrefix: '/pos' },
+  shp: { key: 'shp', name: 'Storefront', sidebarSlug: 'store', routePrefix: '/store' },
 };
 
 /** Sidebars with no product gate (always visible when RBAC allows). */
@@ -76,5 +101,5 @@ export function productKeyForSidebar(slug: string): ProductKey | null {
   return null;
 }
 
-/** Default bundle for new workspaces during Studio / full-platform dev. */
-export const DEFAULT_WORKSPACE_PRODUCTS: readonly ProductKey[] = PRODUCT_KEYS;
+/** Trial bundle. Paid plans replace this through the organization subscription. */
+export const DEFAULT_WORKSPACE_PRODUCTS: readonly ProductKey[] = ['wrk', 'crm'];

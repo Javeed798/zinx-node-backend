@@ -122,6 +122,17 @@ export class TeamService {
     });
   }
 
+  async archive(actor: Actor, workspaceId: string, teamId: string): Promise<void> {
+    await this.sql.run(async (tx) => {
+      const access = await this.access(tx, actor, workspaceId);
+      await this.visibleTeam(tx, access.seeAll, actor.userId, workspaceId, teamId);
+      if (!access.seeAll && (await this.teams.memberRole(tx, teamId, actor.userId)) !== 'lead') {
+        throw new AuthorizationError('FORBIDDEN', 'Only the team lead or a workspace admin can archive this team');
+      }
+      if (!(await this.teams.archive(tx, workspaceId, teamId))) throw new NotFoundError('Team', teamId);
+    });
+  }
+
   async removeMember(actor: Actor, workspaceId: string, teamId: string, userId: string) {
     return this.sql.run(async (tx) => {
       const access = await this.access(tx, actor, workspaceId);
@@ -235,7 +246,7 @@ export class TeamService {
             `You have been invited to the team ${outcome.teamName}.`,
             `Role offered: ${message.role}`,
             '',
-            'Open the notification in Zinx to accept or decline, or use this link:',
+            'Open the notification in Holqen to accept or decline, or use this link:',
             review,
             '',
             'Accepting adds you to the team and the projects linked to it.',

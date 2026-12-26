@@ -9,6 +9,7 @@ import type { WorkspaceRepository } from '../repositories/workspace.repository.j
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { Actor } from '../types/actor.js';
 import type { OrganizationService } from './organization.service.js';
+import type { EmployeeLinkService } from './people/employee-link.service.js';
 
 export class WorkspaceService {
   constructor(
@@ -17,6 +18,7 @@ export class WorkspaceService {
     private readonly members: MemberRepository,
     private readonly users: UserRepository,
     private readonly organizations: OrganizationService,
+    private readonly employees: EmployeeLinkService | null = null,
   ) {}
 
   async list(actor: Actor, includeDeleted = false, page?: PageQuery) {
@@ -71,6 +73,22 @@ export class WorkspaceService {
       ),
     );
     await this.rememberWorkspace(actor.userId, workspace.id);
+
+    // The founder is an employee of their own workspace from day one, already active.
+    const founder = await this.users.findById(actor.userId);
+    if (this.employees !== null && founder !== null) {
+      await this.employees.ensure({
+        organizationId: organization.id,
+        workspaceId: workspace.id,
+        userId: founder.id,
+        email: founder.email,
+        firstName: founder.firstName,
+        lastName: founder.lastName,
+        jobTitle: 'Owner',
+        status: 'active',
+        createdBy: founder.id,
+      });
+    }
 
     return workspace;
   }

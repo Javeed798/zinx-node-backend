@@ -14,6 +14,7 @@ export abstract class BaseEntity<TId> {
   protected _updatedAt: Date;
   protected _deletedAt: Date | null;
   protected _version: number;
+  private _storedVersion: number;
 
   protected constructor(props: BaseEntityProps<TId>) {
     this.id = props.id;
@@ -21,6 +22,7 @@ export abstract class BaseEntity<TId> {
     this._updatedAt = props.updatedAt;
     this._deletedAt = props.deletedAt;
     this._version = props.version;
+    this._storedVersion = props.version;
   }
 
   get createdAt(): Date {
@@ -37,6 +39,14 @@ export abstract class BaseEntity<TId> {
 
   get version(): number {
     return this._version;
+  }
+
+  get storedVersion(): number {
+    return this._storedVersion;
+  }
+
+  markStored(): void {
+    this._storedVersion = this._version;
   }
 
   get isDeleted(): boolean {

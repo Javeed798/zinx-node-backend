@@ -17,6 +17,7 @@ export class InvitationRoutes {
 
     this.router.get('/', requireAuth.handler, controller.list);
     this.router.post('/', requireAuth.handler, controller.create);
+    this.router.post('/:id/resend', requireAuth.handler, controller.resend);
     this.router.delete('/:id', requireAuth.handler, controller.revoke);
   }
 }

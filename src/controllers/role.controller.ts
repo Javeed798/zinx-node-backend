@@ -107,6 +107,14 @@ export class RoleController extends BaseController {
     this.noContent(res);
   };
 
+  effectiveAccess = async (req: Request, res: Response): Promise<void> => {
+    const rows = await this.roleService.effectiveAccess(
+      actorOf(req),
+      parseUuidParam(req.params.userId, 'userId'),
+    );
+    this.ok(res, rows);
+  };
+
   listForUser = async (req: Request, res: Response): Promise<void> => {
     const roles = await this.roleService.listForUser(
       actorOf(req),

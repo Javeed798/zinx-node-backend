@@ -97,6 +97,15 @@ export class TeamController extends BaseController {
     );
   };
 
+  archive = async (req: Request, res: Response): Promise<void> => {
+    await this.teams.archive(
+      actorOf(req),
+      parseUuidParam(req.params.workspaceId, 'workspaceId'),
+      parseUuidParam(req.params.teamId, 'teamId'),
+    );
+    this.ok(res, { archived: true });
+  };
+
   removeMember = async (req: Request, res: Response): Promise<void> => {
     this.ok(
       res,

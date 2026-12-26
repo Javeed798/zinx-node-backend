@@ -12,8 +12,16 @@ export interface Logger {
   error(fields: LogFields, message: string): void;
 }
 
+export type LogSink = (level: 'info' | 'warn' | 'error', fields: LogFields, message: string) => void;
+
 export class PinoLogger implements Logger {
+  private sink: LogSink | null = null;
+
   private constructor(readonly pino: Pino) {}
+
+  attachSink(sink: LogSink): void {
+    this.sink = sink;
+  }
 
   static create(config: AppConfig): PinoLogger {
     const destination = config.isProduction
@@ -57,9 +65,11 @@ export class PinoLogger implements Logger {
 
   warn(fields: LogFields, message: string): void {
     this.pino.warn(fields, message);
+    this.sink?.('warn', fields, message);
   }
 
   error(fields: LogFields, message: string): void {
     this.pino.error(fields, message);
+    this.sink?.('error', fields, message);
   }
 }

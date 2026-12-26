@@ -7,15 +7,18 @@ import { AccessLevel } from '../rbac/access-level.js';
 
 export class TeamRoutes {
   readonly router: Router;
+  readonly publicRouter: Router;
 
   constructor(
     controller: TeamController,
     requireAuth: RequireAuthMiddleware,
     permit: RequirePermissionFactory,
   ) {
+    this.publicRouter = Router();
+    this.publicRouter.get('/teams/invitations/preview', controller.preview);
+    this.publicRouter.post('/teams/invitations/respond', controller.respondToken);
+
     this.router = Router();
-    this.router.get('/teams/invitations/preview', controller.preview);
-    this.router.post('/teams/invitations/respond', controller.respondToken);
     this.router.use(requireAuth.handler);
 
     this.router.post('/teams/invitations/:id/accept', controller.accept);
@@ -31,9 +34,10 @@ export class TeamRoutes {
     this.router.post('/workspaces/:workspaceId/teams', write, controller.create);
     this.router.get('/workspaces/:workspaceId/teams/:teamId', read, controller.get);
     this.router.patch('/workspaces/:workspaceId/teams/:teamId', update, controller.update);
+    this.router.delete('/workspaces/:workspaceId/teams/:teamId', update, controller.archive);
     this.router.post('/workspaces/:workspaceId/teams/:teamId/members', update, controller.addMember);
     this.router.patch('/workspaces/:workspaceId/teams/:teamId/members/:userId', update, controller.updateMember);
-    this.router.delete('/workspaces/:workspaceId/teams/:teamId/members/:userId', update, controller.removeMember);
+    this.router.delete('/workspaces/:workspaceId/teams/:teamId/members/:userId', read, controller.removeMember);
     this.router.post('/workspaces/:workspaceId/teams/:teamId/invitations', read, controller.invite);
     this.router.post('/workspaces/:workspaceId/teams/:teamId/projects', read, controller.link);
     this.router.delete('/workspaces/:workspaceId/teams/:teamId/projects/:projectId', read, controller.unlink);

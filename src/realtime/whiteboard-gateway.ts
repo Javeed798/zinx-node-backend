@@ -61,7 +61,16 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
 
     socket.on(
       'board:join',
-        (payload: { workspaceId?: string; boardId?: string }, cb?: (result: { ok: boolean; error?: string; role?: string }) => void) => {
+        (
+          payload: { workspaceId?: string; boardId?: string },
+          cb?: (result: {
+            ok: boolean;
+            error?: string;
+            role?: string;
+            peers?: Array<{ userId: string; name: string | null; role: string }>;
+            presenter?: { userId: string; name: string | null; focusId: string | null } | null;
+          }) => void,
+        ) => {
         void (async () => {
           const workspaceId = payload?.workspaceId;
           const boardId = payload?.boardId;
@@ -85,8 +94,30 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
           await socket.join(room);
           socket.data.boardRoom = room;
           const name = await deps.displayName(userId);
+          socket.data.displayName = name;
+          socket.data.presenting = undefined;
           socket.to(room).emit('board:user-joined', { userId, name, role });
-          cb?.({ ok: true, role });
+          const members = await io.in(room).fetchSockets();
+          const peers = new Map<string, { userId: string; name: string | null; role: string }>();
+          let presenter: { userId: string; name: string | null; focusId: string | null } | null = null;
+          for (const member of members) {
+            const memberId = member.data.userId as string | undefined;
+            if (!memberId || memberId === userId) continue;
+            peers.set(memberId, {
+              userId: memberId,
+              name: (member.data.displayName as string | null | undefined) ?? null,
+              role: String(member.data.role ?? 'VIEW'),
+            });
+            const presenting = member.data.presenting as { focusId: string | null } | undefined;
+            if (presenting) {
+              presenter = {
+                userId: memberId,
+                name: (member.data.displayName as string | null | undefined) ?? null,
+                focusId: presenting.focusId,
+              };
+            }
+          }
+          cb?.({ ok: true, role, peers: [...peers.values()], presenter });
         })().catch(() => cb?.({ ok: false, error: 'server' }));
       },
     );
@@ -94,10 +125,12 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
     socket.on('board:leave', () => {
       const room = socket.data.boardRoom as string | undefined;
       if (room) {
+        if (socket.data.presenting) socket.to(room).emit('board:present-end', { userId, at: Date.now() });
         socket.to(room).emit('board:presence-leave', { userId });
         void socket.leave(room);
       }
       socket.data.boardRoom = undefined;
+      socket.data.presenting = undefined;
     });
 
     socket.on('board:presence', (payload: { cursor?: unknown; viewport?: unknown; color?: string; name?: string | null }) => {
@@ -143,9 +176,12 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
     socket.on('board:present', (payload: { focusId?: string | null; viewport?: unknown }) => {
       const room = socket.data.boardRoom as string | undefined;
       if (!room || !canPresent(socket)) return;
+      const focusId = typeof payload?.focusId === 'string' ? payload.focusId : null;
+      socket.data.presenting = { focusId };
       socket.to(room).emit('board:present', {
         userId,
-        focusId: typeof payload?.focusId === 'string' ? payload.focusId : null,
+        name: (socket.data.displayName as string | null | undefined) ?? null,
+        focusId,
         viewport: payload?.viewport ?? null,
         at: Date.now(),
       });
@@ -154,6 +190,7 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
     socket.on('board:present-end', () => {
       const room = socket.data.boardRoom as string | undefined;
       if (!room || !canPresent(socket)) return;
+      socket.data.presenting = undefined;
       socket.to(room).emit('board:present-end', { userId, at: Date.now() });
     });
 
@@ -171,7 +208,9 @@ export function attachWhiteboardRealtime(httpServer: HttpServer, deps: GatewayDe
 
     socket.on('disconnecting', () => {
       const room = socket.data.boardRoom as string | undefined;
-      if (room) socket.to(room).emit('board:presence-leave', { userId });
+      if (!room) return;
+      if (socket.data.presenting) socket.to(room).emit('board:present-end', { userId, at: Date.now() });
+      socket.to(room).emit('board:presence-leave', { userId });
     });
   });
 

@@ -30,6 +30,11 @@ export type WorkflowRow = {
   separationType: string | null;
   separationReason: string | null;
   lastWorkingDay: string | null;
+  /** Offboarding: the status the employee gets on exit, when and what the exit did. */
+  exitStatus: string | null;
+  exitAppliedAt: Date | null;
+  exitReport: unknown;
+  employeeStatus: string;
   totalTasks: number;
   doneTasks: number;
   progress: number;
@@ -84,6 +89,10 @@ const SELECT = `
          w.separation_type AS "separationType",
          w.separation_reason AS "separationReason",
          to_char(w.last_working_day, 'YYYY-MM-DD') AS "lastWorkingDay",
+         w.exit_status AS "exitStatus",
+         w.exit_applied_at AS "exitAppliedAt",
+         w.exit_report AS "exitReport",
+         e.status AS "employeeStatus",
          w.total_tasks AS "totalTasks",
          w.done_tasks AS "doneTasks",
          w.progress,
@@ -302,7 +311,7 @@ export class WorkflowRepository {
     const userId = rows[0]?.userId ?? null;
     if (userId !== null) {
       await tx.query(
-        `UPDATE core_users SET login_enabled = true, must_change_password = true, updated_at = now()
+        `UPDATE core_users SET login_enabled = true, must_change_password = must_change_password OR NOT login_enabled, updated_at = now()
           WHERE id = $1 AND deleted_at IS NULL`,
         [userId],
       );
@@ -332,6 +341,14 @@ export class WorkflowRepository {
     //     ORDER BY is_default DESC, auto_assign DESC, created_at LIMIT 1`,
     //   [workspaceId, kind],
     // );
+    // Read through the caller's transaction so templates seeded in it are visible.
+    const rows = await tx.query<{ id: string }>(
+      `SELECT id FROM peo_workflow_templates
+        WHERE workspace_id = $1 AND kind = $2 AND is_active AND deleted_at IS NULL
+        ORDER BY is_default DESC, auto_assign DESC, created_at LIMIT 1`,
+      [workspaceId, kind],
+    );
+    if (rows.length > 0) return rows[0]!.id;
     const row = await orm().findOne(PeoWorkflowTemplateRecord, {
       where: { workspaceId, kind, isActive: true, deletedAt: IsNull() },
       order: { isDefault: 'DESC', autoAssign: 'DESC', createdAt: 'ASC' },

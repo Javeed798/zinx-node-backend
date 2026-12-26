@@ -29,6 +29,64 @@ export type ActivityRow = {
   createdAt: string;
 };
 
+export type LogRow = {
+  id: string;
+  kind: 'audit' | 'server' | 'activity';
+  source: string;
+  level: 'info' | 'warn' | 'error';
+  action: string;
+  summary: string;
+  actorId: string | null;
+  actorName: string | null;
+  method: string | null;
+  path: string | null;
+  status: number | null;
+  durationMs: number | null;
+  requestId: string | null;
+  ip: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+const LOG_FEED = `
+  WITH feed AS (
+    SELECT id::text AS id, 'audit'::text AS kind, 'platform'::text AS source,
+           CASE WHEN status >= 500 THEN 'error' WHEN status >= 400 THEN 'warn' ELSE 'info' END AS level,
+           action, summary, actor_id AS "actorId", method, path, status,
+           NULL::int AS "durationMs", request_id AS "requestId", ip, metadata, created_at AS "createdAt"
+      FROM core_audit_logs
+     WHERE workspace_id = $1 OR (workspace_id IS NULL AND organization_id IS NOT DISTINCT FROM $2)
+    UNION ALL
+    SELECT id::text, 'activity', 'settings', 'info', action, summary, actor_id,
+           NULL, NULL, NULL, NULL, NULL, NULL, coalesce(metadata, '{}'::jsonb), created_at
+      FROM core_workspace_activity
+     WHERE workspace_id = $1
+    UNION ALL
+    SELECT id::text, 'audit', 'supply', 'info', action,
+           concat_ws(' ', action, entity, entity_ref), actor_id,
+           NULL, NULL, NULL, NULL, NULL, ip, coalesce(data, '{}'::jsonb), created_at
+      FROM scm_audit_log
+     WHERE workspace_id = $1
+    UNION ALL
+    SELECT id::text, 'audit', 'people', 'info', action,
+           coalesce(summary, concat_ws(' ', action, entity)), actor_user_id,
+           NULL, NULL, NULL, NULL, NULL, NULL, coalesce(changes, '{}'::jsonb), created_at
+      FROM peo_audit_events
+     WHERE workspace_id = $1
+    UNION ALL
+    SELECT id::text, 'audit', 'automations', 'info', action,
+           concat_ws(' ', action, entity_type, entity_name), actor_id,
+           NULL, NULL, NULL, NULL, NULL, NULL, coalesce(details, '{}'::jsonb), created_at
+      FROM automation_audit_events
+     WHERE workspace_id = $1
+    UNION ALL
+    SELECT id::text, 'server', source, level, coalesce(method, source), message, actor_id,
+           method, path, status, duration_ms, request_id, ip, coalesce(metadata, '{}'::jsonb), created_at
+      FROM core_server_logs
+     WHERE workspace_id = $1 OR (workspace_id IS NULL AND organization_id IS NOT DISTINCT FROM $2)
+  )
+`;
+
 function deepMergeSection<T extends Record<string, unknown>>(
   current: T,
   patch: Record<string, unknown>,
@@ -158,7 +216,7 @@ export class WorkspaceSettingsService {
     }
 
     const body = {
-      text: message ?? 'Zinx workspace integration test — if you see this, webhooks are working.',
+      text: message ?? 'Holqen workspace integration test — if you see this, webhooks are working.',
     };
 
     let ok = false;
@@ -484,32 +542,68 @@ export class WorkspaceSettingsService {
     });
   }
 
-  async listActivity(actor: Actor, workspaceId: string, page: PageQuery) {
-    await this.workspaces.getById(actor, workspaceId);
+  async listLogs(
+    actor: Actor,
+    workspaceId: string,
+    page: PageQuery,
+    filters: { kind?: string; q?: string; level?: string; source?: string } = {},
+  ) {
+    const workspace = await this.workspaces.getById(actor, workspaceId);
+    const kind = filters.kind === 'audit' || filters.kind === 'server' || filters.kind === 'activity' ? filters.kind : 'all';
+    const level = filters.level === 'info' || filters.level === 'warn' || filters.level === 'error' ? filters.level : null;
+    const source = filters.source?.trim() ? filters.source.trim().slice(0, 40) : null;
+    const q = filters.q?.trim() ? `%${filters.q.trim().slice(0, 80)}%` : null;
 
     const rows = await this.sql.read(async (tx) => {
-      const items = await tx.query<ActivityRow>(
-        `SELECT id,
-                workspace_id AS "workspaceId",
-                actor_id AS "actorId",
-                action,
-                summary,
-                metadata,
-                created_at AS "createdAt"
-           FROM core_workspace_activity
-          WHERE workspace_id = $1
-          ORDER BY created_at DESC
-          LIMIT $2 OFFSET $3`,
-        [workspaceId, page.pageSize, page.offset],
+      const items = await tx.query<LogRow>(
+        `${LOG_FEED}
+         SELECT f.id, f.kind, f.source, f.level, f.action, f.summary, f."actorId",
+                COALESCE(NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.email) AS "actorName",
+                f.method, f.path, f.status, f."durationMs", f."requestId", f.ip, f.metadata, f."createdAt"
+           FROM feed f
+           LEFT JOIN core_users u ON u.id = f."actorId"
+          WHERE ($3::text = 'all' OR f.kind = $3 OR ($3 = 'audit' AND f.kind = 'activity'))
+            AND ($4::text IS NULL OR f.level = $4)
+            AND ($5::text IS NULL OR f.source = $5)
+            AND ($6::text IS NULL OR f.summary ILIKE $6 OR f.action ILIKE $6 OR coalesce(f.path, '') ILIKE $6
+                 OR coalesce(u.email, '') ILIKE $6
+                 OR trim(concat_ws(' ', u.first_name, u.last_name)) ILIKE $6)
+          ORDER BY f."createdAt" DESC
+          LIMIT $7 OFFSET $8`,
+        [workspaceId, workspace.organizationId, kind, level, source, q, page.pageSize, page.offset],
       );
       const totalRow = await tx.query<{ total: number }>(
-        `SELECT count(*)::int AS total FROM core_workspace_activity WHERE workspace_id = $1`,
-        [workspaceId],
+        `${LOG_FEED}
+         SELECT count(*)::int AS total
+           FROM feed f
+           LEFT JOIN core_users u ON u.id = f."actorId"
+          WHERE ($3::text = 'all' OR f.kind = $3 OR ($3 = 'audit' AND f.kind = 'activity'))
+            AND ($4::text IS NULL OR f.level = $4)
+            AND ($5::text IS NULL OR f.source = $5)
+            AND ($6::text IS NULL OR f.summary ILIKE $6 OR f.action ILIKE $6 OR coalesce(f.path, '') ILIKE $6
+                 OR coalesce(u.email, '') ILIKE $6)`,
+        [workspaceId, workspace.organizationId, kind, level, source, q],
       );
       return { items, total: totalRow[0]?.total ?? 0 };
     });
 
     return pageOf(rows.items, rows.total, page);
+  }
+
+  async listActivity(actor: Actor, workspaceId: string, page: PageQuery) {
+    const logs = await this.listLogs(actor, workspaceId, page, { kind: 'all' });
+    return {
+      ...logs,
+      items: logs.items.map((row) => ({
+        id: row.id,
+        workspaceId,
+        actorId: row.actorId,
+        action: row.action,
+        summary: row.summary,
+        metadata: row.metadata,
+        createdAt: row.createdAt,
+      })),
+    };
   }
 
   private async buildExportPayload(

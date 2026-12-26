@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import {
   createProjectBodySchema,
   inviteProjectMembersBodySchema,
+  replacePinsBodySchema,
   updateProjectBodySchema,
   respondInvitationBodySchema,
 } from '../dtos/project.schema.js';
@@ -109,6 +110,39 @@ export class ProjectController extends BaseController {
     );
   };
 
+  overview = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.projects.overview(actorOf(req), parseUuidParam(req.params.workspaceId, 'workspaceId')),
+    );
+  };
+
+  search = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.projects.search(
+        actorOf(req),
+        parseUuidParam(req.params.workspaceId, 'workspaceId'),
+        textQuery(req.query.q),
+      ),
+    );
+  };
+
+  pins = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.projects.pins(actorOf(req), parseUuidParam(req.params.workspaceId, 'workspaceId')));
+  };
+
+  replacePins = async (req: Request, res: Response): Promise<void> => {
+    const parsed = replacePinsBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new ValidationError(zodDetails(parsed.error));
+    }
+    this.ok(
+      res,
+      await this.projects.replacePins(actorOf(req), parseUuidParam(req.params.workspaceId, 'workspaceId'), parsed.data),
+    );
+  };
+
   board = async (req: Request, res: Response): Promise<void> => {
     const scope = textQuery(req.query.scope);
     if (scope !== 'projects' && scope !== 'tasks' && scope !== 'subtasks') {
@@ -136,6 +170,17 @@ export class ProjectController extends BaseController {
         parseUuidParam(req.params.workspaceId, 'workspaceId'),
         parseUuidParam(req.params.projectId, 'projectId'),
         readPage(req.query),
+      ),
+    );
+  };
+
+  teams = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.projects.teams(
+        actorOf(req),
+        parseUuidParam(req.params.workspaceId, 'workspaceId'),
+        parseUuidParam(req.params.projectId, 'projectId'),
       ),
     );
   };

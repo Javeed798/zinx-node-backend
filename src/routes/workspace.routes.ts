@@ -50,6 +50,11 @@ export class WorkspaceRoutes {
       settingsRead('settings.activity'),
       settingsController.listActivity,
     );
+    this.router.get(
+      '/:id/settings/logs',
+      permit.requireAny(['settings.audit', 'settings.activity', 'settings.server-logs'], AccessLevel.READ).handler,
+      settingsController.listLogs,
+    );
     this.router.post(
       '/:id/settings/actions/test-slack',
       settingsUpdate('settings.integrations'),

@@ -49,7 +49,7 @@ export class DocumentService {
         { ...query, isHr: scope.isHr, viewerEmployeeId: scope.selfEmployeeId },
         page,
       );
-      return pageOf(found.items, found.total, page);
+      return { ...pageOf(found.items, found.total, page), stats: found.stats };
     });
   }
 

@@ -6,6 +6,12 @@ import {
   emailBodySchema,
   emailOtpBodySchema,
   loginBodySchema,
+  mfaChallengeBodySchema,
+  mfaCodeBodySchema,
+  mfaDisableBodySchema,
+  mfaEnrollBodySchema,
+  mfaLoginBodySchema,
+  mfaPasswordBodySchema,
   refreshBodySchema,
   resetPasswordBodySchema,
   signupBodySchema,
@@ -21,7 +27,7 @@ import {
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
 import { zodDetails } from '../http/zod-details.js';
-import type { AuthService, AuthenticatedResult } from '../services/auth.service.js';
+import { isMfaChallenge, type AuthService, type AuthenticatedResult } from '../services/auth.service.js';
 import { BaseController } from './base.controller.js';
 
 const uuidSchema = z.string().uuid();
@@ -87,8 +93,67 @@ export class AuthController extends BaseController {
       },
     );
 
-    this.ok(res, this.toSession(result));
+    this.ok(res, isMfaChallenge(result) ? result : this.toSession(result));
   };
+
+  mfaLogin = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaLoginBodySchema, req.body);
+    const result = await this.authService.completeMfaLogin(body.challengeToken, body, this.meta(req));
+    this.ok(res, { ...this.toSession(result), usedRecoveryCode: result.usedRecoveryCode });
+  };
+
+  mfaEnrollStart = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaChallengeBodySchema, req.body);
+    this.ok(res, await this.authService.beginMfaEnrollment(body.challengeToken));
+  };
+
+  mfaEnrollFinish = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaEnrollBodySchema, req.body);
+    const result = await this.authService.completeMfaEnrollment(body.challengeToken, body.code, this.meta(req));
+    this.ok(res, { ...this.toSession(result), recoveryCodes: result.recoveryCodes });
+  };
+
+  mfaStatus = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.authService.mfaStatus(actorOf(req)));
+  };
+
+  mfaSetup = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaPasswordBodySchema, req.body);
+    this.ok(res, await this.authService.beginMfaSetup(actorOf(req), body.password));
+  };
+
+  mfaConfirm = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaCodeBodySchema, req.body);
+    this.ok(res, await this.authService.confirmMfaSetup(actorOf(req), body.code));
+  };
+
+  mfaDisable = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaDisableBodySchema, req.body);
+    await this.authService.disableMfa(actorOf(req), body);
+    this.noContent(res);
+  };
+
+  mfaRecoveryCodes = async (req: Request, res: Response): Promise<void> => {
+    const body = this.parse(mfaCodeBodySchema, req.body);
+    this.ok(res, await this.authService.regenerateRecoveryCodes(actorOf(req), body.code));
+  };
+
+  mfaReset = async (req: Request, res: Response): Promise<void> => {
+    const parsed = uuidSchema.safeParse(Array.isArray(req.params.userId) ? req.params.userId[0] : req.params.userId);
+    if (!parsed.success) throw new ValidationError({ userId: 'Must be a UUID' });
+    await this.authService.resetMfaForUser(actorOf(req), parsed.data);
+    this.noContent(res);
+  };
+
+  private parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.output<T> {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    return parsed.data;
+  }
+
+  private meta(req: Request): { userAgent?: string; ip?: string } {
+    return { userAgent: req.get('user-agent') ?? undefined, ip: req.ip };
+  }
 
   refresh = async (req: Request, res: Response): Promise<void> => {
     const parsed = refreshBodySchema.safeParse(req.body);

@@ -38,6 +38,10 @@ export type TaskRow = {
   completedAt: Date | null;
   commentCount: number;
   documentCount: number;
+  /** Policy or course this task completes against (own link, else the template task's). */
+  linkKind: 'policy' | 'course' | null;
+  linkId: string | null;
+  linkTitle: string | null;
 };
 
 export type TaskContext = TaskRow & {
@@ -114,10 +118,17 @@ const SELECT = `
          t.completed_at AS "completedAt",
          (SELECT count(*)::int FROM peo_workflow_task_comments c WHERE c.task_id = t.id) AS "commentCount",
          (SELECT count(*)::int FROM peo_documents d WHERE d.workflow_task_id = t.id AND d.deleted_at IS NULL
-             AND d.current_version > 0) AS "documentCount"
+             AND d.current_version > 0) AS "documentCount",
+         coalesce(t.link_kind, tt.link_kind) AS "linkKind",
+         coalesce(t.link_id, tt.link_id) AS "linkId",
+         CASE coalesce(t.link_kind, tt.link_kind)
+           WHEN 'policy' THEN (SELECT p.title FROM peo_policies p WHERE p.id = coalesce(t.link_id, tt.link_id))
+           WHEN 'course' THEN (SELECT c.title FROM peo_learning_courses c WHERE c.id = coalesce(t.link_id, tt.link_id))
+         END AS "linkTitle"
     FROM peo_workflow_tasks t
     LEFT JOIN peo_employees a ON a.id = t.assignee_employee_id
-    LEFT JOIN peo_workflow_tasks dep ON dep.id = t.depends_on_task_id`;
+    LEFT JOIN peo_workflow_tasks dep ON dep.id = t.depends_on_task_id
+    LEFT JOIN peo_workflow_template_tasks tt ON tt.id = t.template_task_id`;
 
 export type CommentRow = {
   id: string;

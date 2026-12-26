@@ -850,7 +850,7 @@ export class PolicyRepository {
     }
     where += textSearch(filter.q, ['p.title', 'p.summary', 'p.body'], params);
     const totalRows = await sql.query<{ total: number }>(
-      `SELECT count(*)::int AS total FROM peo_policies p ${where}`,
+      `SELECT count(*)::int AS total FROM peo_policies p ${where} AND ($2::uuid IS NULL OR $2::uuid IS NOT NULL)`,
       params,
     );
     const items = await sql.query<PolicyRow>(
@@ -1042,7 +1042,7 @@ export class LearningRepository {
     }
     where += textSearch(filter.q, ['c.title', 'c.description'], params);
     const totalRows = await sql.query<{ total: number }>(
-      `SELECT count(*)::int AS total FROM peo_learning_courses c ${where}`,
+      `SELECT count(*)::int AS total FROM peo_learning_courses c ${where} AND ($2::uuid IS NULL OR $2::uuid IS NOT NULL)`,
       params,
     );
     const items = await sql.query<LearningCourseRow>(

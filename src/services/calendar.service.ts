@@ -59,6 +59,7 @@ export class CalendarService {
       if (body.projectId) {
         await this.requireProject(tx, actor, workspaceId, body.projectId);
       }
+      await this.assertAttendees(tx, actor, workspaceId, body.attendeeUserIds ?? []);
       const attendees = [...new Set([...(body.attendeeUserIds ?? []), actor.userId])];
       await this.events.insert(tx, {
         id,
@@ -91,6 +92,7 @@ export class CalendarService {
       }
       const patch: Record<string, unknown> = { ...body };
       if (body.attendeeUserIds) {
+        await this.assertAttendees(tx, actor, workspaceId, body.attendeeUserIds);
         patch.attendeeUserIds = [...new Set(body.attendeeUserIds)];
       }
       await this.events.update(tx, workspaceId, eventId, patch);
@@ -135,6 +137,19 @@ export class CalendarService {
       throw new NotFoundError('CalendarEvent', eventId);
     }
     return row;
+  }
+
+  private async assertAttendees(tx: SqlExecutor, actor: Actor, workspaceId: string, userIds: readonly string[]) {
+    const others = [...new Set(userIds)].filter((id) => id !== actor.userId);
+    if (others.length === 0) return;
+    const rows = await tx.query<{ userId: string }>(
+      `SELECT user_id AS "userId" FROM core_members
+        WHERE workspace_id = $1 AND user_id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+      [workspaceId, others],
+    );
+    if (rows.length !== others.length) {
+      throw new DomainError('ATTENDEE_NOT_MEMBER', 'Every attendee has to be a member of this workspace');
+    }
   }
 
   private async requireMember(tx: SqlExecutor, actor: Actor, workspaceId: string) {

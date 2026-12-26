@@ -28,18 +28,18 @@ export class WorkspaceChatRoutes {
     this.router.patch(`${base}/channels/:channelId`, update, controller.patchChannel);
     this.router.get(`${base}/channels/:channelId/messages`, read, controller.listMessages);
     this.router.post(`${base}/channels/:channelId/messages`, write, controller.postMessage);
-    this.router.post(`${base}/channels/:channelId/read`, update, controller.markRead);
+    this.router.post(`${base}/channels/:channelId/read`, read, controller.markRead);
     this.router.get(`${base}/members`, read, controller.listMembers);
     this.router.get(`${base}/inbox-summary`, read, controller.inboxSummary);
     this.router.get(`${base}/saved`, read, controller.listSaved);
-    this.router.post(`${base}/saved`, update, controller.saveMessage);
-    this.router.delete(`${base}/saved`, update, controller.unsaveMessage);
+    this.router.post(`${base}/saved`, read, controller.saveMessage);
+    this.router.delete(`${base}/saved`, read, controller.unsaveMessage);
     this.router.get(`${base}/mentions`, read, controller.listMentions);
     this.router.get(`${base}/reactions-inbox`, read, controller.listReactionsInbox);
     this.router.get(`${base}/search`, read, controller.searchMessages);
     this.router.get(`${base}/channels/:channelId/members`, read, controller.listChannelMembers);
     this.router.post(`${base}/channels/:channelId/members`, update, controller.addChannelMember);
-    this.router.patch(`${base}/channels/:channelId/members/me`, update, controller.updateChannelPrefs);
+    this.router.patch(`${base}/channels/:channelId/members/me`, read, controller.updateChannelPrefs);
     this.router.patch(
       `${base}/channels/:channelId/members/:userId`,
       update,
@@ -58,7 +58,7 @@ export class WorkspaceChatRoutes {
     this.router.post(`${base}/follow-ups`, write, controller.createFollowUp);
     this.router.patch(`${base}/follow-ups/:followUpId`, update, controller.patchFollowUp);
     this.router.get(`${base}/link-search`, read, controller.searchLinkTargets);
-    this.router.post(`${base}/messages/:messageId/reactions`, update, controller.toggleReaction);
+    this.router.post(`${base}/messages/:messageId/reactions`, read, controller.toggleReaction);
     this.router.patch(`${base}/messages/:messageId`, update, controller.patchMessage);
     this.router.delete(`${base}/messages/:messageId`, remove, controller.deleteMessage);
   }

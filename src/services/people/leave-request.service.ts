@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type {
   CreateLeaveRequestBody,
   ListLeaveRequestsQuery,
@@ -247,6 +249,7 @@ export class LeaveRequestService {
         comment: comment ?? null,
       });
       await this.tellEmployee(tx, scope, row, actor.userId, 'approved', comment ?? null);
+      await this.markAttendance(tx, row);
       await this.ledger.sync(tx, row.employeeId, row.balanceYear);
     });
     return this.get(actor, workspaceId, id);
@@ -292,25 +295,8 @@ export class LeaveRequestService {
       if (row.status === 'approved' && !scope.isHr && row.startDate < todayIso()) {
         throw new DomainError('LEAVE_ALREADY_STARTED', 'This leave has already started. Ask HR to cancel it.');
       }
-      const reserve = round2(row.days - row.lopDays);
-      if (reserve > 0) {
-        if (row.status === 'pending') {
-          await this.release(tx, row, 'request_released', actor.userId, 'Cancelled');
-        } else {
-          await this.ledger.move(tx, {
-            workspaceId,
-            employeeId: row.employeeId,
-            leaveTypeId: row.leaveTypeId,
-            year: row.balanceYear,
-            entryType: 'request_restored',
-            delta: { used: -reserve },
-            referenceType: 'leave_request',
-            referenceId: id,
-            note: 'Approved leave cancelled',
-            actorUserId: actor.userId,
-          });
-        }
-      }
+      await this.giveBack(tx, row, actor.userId, 'Cancelled', 'Approved leave cancelled');
+      await this.clearAttendance(tx, row.id);
       await this.requests.setStatus(tx, id, 'cancelled', {
         employeeId: scope.selfEmployeeId,
         userId: actor.userId,
@@ -343,7 +329,108 @@ export class LeaveRequestService {
     return this.get(actor, workspaceId, id);
   }
 
+  /**
+   * Employee exit: requests that start after the last working day are withdrawn (balance given
+   * back). Leave that straddles the last day is left alone and reported for HR to settle.
+   */
+  async withdrawAfter(
+    tx: SqlExecutor,
+    workspaceId: string,
+    employeeId: string,
+    lastDay: string,
+    actorUserId: string,
+  ): Promise<{ withdrawn: number; straddling: number }> {
+    const rows = await tx.query<{ id: string; startDate: string }>(
+      `SELECT id, to_char(start_date, 'YYYY-MM-DD') AS "startDate"
+         FROM peo_leave_requests
+        WHERE workspace_id = $1 AND employee_id = $2 AND status IN ('pending', 'approved') AND end_date > $3::date`,
+      [workspaceId, employeeId, lastDay],
+    );
+    let withdrawn = 0;
+    const years = new Set<number>();
+    for (const candidate of rows) {
+      if (candidate.startDate <= lastDay) continue;
+      const row = await this.requests.find(tx, workspaceId, candidate.id, true);
+      if (row === null || (row.status !== 'pending' && row.status !== 'approved')) continue;
+      await this.giveBack(tx, row, actorUserId, 'Withdrawn: employee left', 'Approved leave withdrawn: employee left');
+      await this.clearAttendance(tx, row.id);
+      await this.requests.setStatus(tx, row.id, 'cancelled', { employeeId: null, userId: actorUserId, note: 'Employee left' });
+      await this.requests.addApproval(tx, {
+        requestId: row.id,
+        action: 'cancelled',
+        actorUserId,
+        actorEmployeeId: null,
+        comment: 'Withdrawn automatically: the employee left before this leave.',
+      });
+      years.add(row.balanceYear);
+      withdrawn += 1;
+    }
+    for (const year of years) await this.ledger.sync(tx, employeeId, year);
+    return { withdrawn, straddling: rows.length - withdrawn };
+  }
+
   // -- internals -----------------------------------------------------------
+
+  /**
+   * Approved full-day leave goes on the attendance register as `leave` (working days only), so
+   * attendance and absence reports agree with leave. Days someone actually worked are left as is.
+   */
+  private async markAttendance(tx: SqlExecutor, row: LeaveRequestRow): Promise<void> {
+    if (row.dayPart !== 'full') return;
+    const context = await this.ledger.context(tx, row.workspaceId);
+    const holidays = new Set(await this.ledger.config.holidayDates(tx, row.workspaceId, row.startDate, row.endDate));
+    const { countedDates } = countLeaveDays({
+      startDate: row.startDate,
+      endDate: row.endDate,
+      dayPart: 'full',
+      weekendDays: context.settings.weekendDays,
+      holidays,
+      countWeekends: false,
+      countHolidays: false,
+    });
+    for (const day of countedDates) {
+      await tx.query(
+        `INSERT INTO peo_attendance_records (id, workspace_id, employee_id, work_date, status, notes, leave_request_id)
+         VALUES ($1, $2, $3, $4, 'leave', $5, $6)
+         ON CONFLICT (employee_id, work_date) DO UPDATE
+           SET status = 'leave', leave_request_id = EXCLUDED.leave_request_id, notes = EXCLUDED.notes, updated_at = now()
+         WHERE peo_attendance_records.total_worked_seconds = 0 AND peo_attendance_records.status IN ('absent', 'leave')`,
+        [randomUUID(), row.workspaceId, row.employeeId, day, row.leaveTypeName, row.id],
+      );
+    }
+  }
+
+  /** Takes leave back off the register (rows nobody clocked into). */
+  private async clearAttendance(tx: SqlExecutor, requestId: string): Promise<void> {
+    await tx.query(
+      `DELETE FROM peo_attendance_records r
+        WHERE r.leave_request_id = $1 AND r.status = 'leave' AND r.total_worked_seconds = 0
+          AND NOT EXISTS (SELECT 1 FROM peo_attendance_sessions s WHERE s.record_id = r.id)`,
+      [requestId],
+    );
+  }
+
+  /** Returns a pending reservation or approved usage to the balance. */
+  private async giveBack(tx: SqlExecutor, row: LeaveRequestRow, actorUserId: string, pendingNote: string, approvedNote: string) {
+    const reserve = round2(row.days - row.lopDays);
+    if (reserve <= 0) return;
+    if (row.status === 'pending') {
+      await this.release(tx, row, 'request_released', actorUserId, pendingNote);
+      return;
+    }
+    await this.ledger.move(tx, {
+      workspaceId: row.workspaceId,
+      employeeId: row.employeeId,
+      leaveTypeId: row.leaveTypeId,
+      year: row.balanceYear,
+      entryType: 'request_restored',
+      delta: { used: -reserve },
+      referenceType: 'leave_request',
+      referenceId: row.id,
+      note: approvedNote,
+      actorUserId,
+    });
+  }
 
   private async load(tx: SqlExecutor, scope: LeaveScope, id: string) {
     const row = await this.requests.find(tx, scope.workspaceId, id);

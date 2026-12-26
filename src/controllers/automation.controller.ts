@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import {
   approvalDecisionBodySchema,
   bulkWorkflowBodySchema,
+  copilotDraftBodySchema,
   createCredentialBodySchema,
   createDataTableBodySchema,
   createFolderBodySchema,
@@ -133,13 +134,31 @@ export class AutomationController extends BaseController {
     this.ok(res, await this.automations.templates(actorOf(req), this.workspace(req)));
   };
 
+  copilotDraft = async (req: Request, res: Response): Promise<void> => {
+    const parsed = copilotDraftBodySchema.safeParse(req.body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    this.ok(res, await this.automations.copilotDraft(actorOf(req), this.workspace(req), parsed.data));
+  };
+
+  schedulePreview = async (req: Request, res: Response): Promise<void> => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : {};
+    this.ok(res, await this.automations.previewSchedule(actorOf(req), this.workspace(req), body));
+  };
+
   invokeWebhook = async (req: Request, res: Response): Promise<void> => {
     const token = String(req.params.token ?? '');
     const payload =
       req.body && typeof req.body === 'object' && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
         : {};
-    this.ok(res, await this.automations.invokeWebhook(this.workspace(req), token, payload));
+    this.ok(
+      res,
+      await this.automations.invokeWebhook(this.workspace(req), token, payload, {
+        headers: req.headers as Record<string, unknown>,
+        ip: req.ip,
+        rawBody: typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}),
+      }),
+    );
   };
 
   getPublicForm = async (req: Request, res: Response): Promise<void> => {

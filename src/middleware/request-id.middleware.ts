@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import type { NextFunction, Request, Response } from 'express';
 
+import { childTrace, formatTraceparent } from '../platform/observability/trace-context.js';
+
 const REQUEST_ID_HEADER = 'x-request-id';
 const MAX_REQUEST_ID_LENGTH = 128;
 
@@ -15,9 +17,12 @@ export class RequestIdMiddleware {
       workspaceId: null,
       entityId: null,
       actor: null,
+      // Continues the caller's W3C trace (or starts one); echoed so clients can correlate.
+      trace: childTrace(req.get('traceparent')),
     };
 
     res.setHeader(REQUEST_ID_HEADER, requestId);
+    res.setHeader('traceparent', formatTraceparent(req.context.trace!));
     next();
   };
 

@@ -1,6 +1,7 @@
 import { IsNull } from 'typeorm';
 
 import { orm } from '../database/orm.js';
+import { refreshQuoteTotals } from '../deal-desk/quote-totals.js';
 import { CrmCampaignRecord } from '../persistence/crm-campaign.record.js';
 import { CrmInvoiceRecord } from '../persistence/crm-invoice.record.js';
 import { CrmLeadAssignmentRuleRecord } from '../persistence/crm-lead-assignment-rule.record.js';
@@ -29,6 +30,9 @@ export type DealListRow = {
   companyId: string | null;
   onboardingProjectId: string | null;
   description: string | null;
+  forecastCategory: string;
+  nextStep: string | null;
+  stageEnteredAt: string;
   updatedAt: string;
 };
 
@@ -123,6 +127,8 @@ const DEAL_LIST_SELECT = `
          trim(coalesce(ct.first_name,'') || ' ' || coalesce(ct.last_name,'')) AS "contactName",
          d.contact_id AS "contactId", d.company_id AS "companyId",
          d.onboarding_project_id AS "onboardingProjectId", d.description,
+         d.forecast_category AS "forecastCategory", d.next_step AS "nextStep",
+         d.stage_entered_at AS "stageEnteredAt",
          d.archived_at AS "archivedAt",
          d.updated_at AS "updatedAt"
     FROM crm_deals d
@@ -205,6 +211,8 @@ export class CrmDealListRepository {
       ownerUserId: 'owner_user_id',
       onboardingProjectId: 'onboarding_project_id',
       archivedAt: 'archived_at',
+      forecastCategory: 'forecast_category',
+      nextStep: 'next_step',
     };
     const fields: string[] = [];
     const params: unknown[] = [workspaceId, dealId];
@@ -212,6 +220,13 @@ export class CrmDealListRepository {
       if (patch[key] !== undefined) {
         params.push(patch[key]);
         fields.push(`${col} = $${params.length}`);
+        if (key === 'expectedCloseDate') {
+          const p = `$${params.length}::date`;
+          fields.push(
+            `close_date_pushes = close_date_pushes + CASE WHEN ${p} > expected_close_date THEN 1 ELSE 0 END`,
+            `original_close_date = coalesce(original_close_date, expected_close_date, ${p})`,
+          );
+        }
       }
     }
     if (fields.length === 0) return;
@@ -498,12 +513,7 @@ export class CrmQuoteRepository {
   }
 
   async updateSubtotal(sql: SqlExecutor, quoteId: string): Promise<void> {
-    await sql.query(
-      `UPDATE crm_quotes SET subtotal = (
-         SELECT coalesce(sum(quantity * unit_price), 0) FROM crm_quote_lines WHERE quote_id = $1
-       ), updated_at = now() WHERE id = $1`,
-      [quoteId],
-    );
+    await refreshQuoteTotals(sql, quoteId);
   }
 
   async deleteLines(sql: SqlExecutor, quoteId: string): Promise<void> {

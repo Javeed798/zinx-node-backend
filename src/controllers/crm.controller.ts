@@ -71,6 +71,18 @@ export class CrmController extends BaseController {
     void this.automations?.dispatchAppEvent(workspaceId, eventKey, payload).catch(() => undefined);
   }
 
+  private async emitDealEvents(req: Request, workspaceId: string, dealId: string, stageId: string) {
+    if (!this.automations) return;
+    try {
+      const deal = (await this.crm.getDeal(actorOf(req), workspaceId, dealId)) as { status?: string };
+      this.emitAppEvent(workspaceId, 'crm.deal.stage_changed', { deal, dealId, stageId });
+      if (deal.status === 'won') this.emitAppEvent(workspaceId, 'crm.deal.won', { deal, dealId });
+      if (deal.status === 'lost') this.emitAppEvent(workspaceId, 'crm.deal.lost', { deal, dealId });
+    } catch {
+      /* automation fan-out never blocks the CRM response */
+    }
+  }
+
   private workspace(req: Request): string {
     return parseUuidParam(req.params.workspaceId, 'workspaceId');
   }
@@ -129,10 +141,10 @@ export class CrmController extends BaseController {
   convertLead = async (req: Request, res: Response): Promise<void> => {
     const parsed = convertLeadBodySchema.safeParse(req.body);
     if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
-    this.ok(
-      res,
-      await this.crm.convertLead(actorOf(req), this.workspace(req), parseUuidParam(req.params.leadId, 'leadId'), parsed.data),
-    );
+    const leadId = parseUuidParam(req.params.leadId, 'leadId');
+    const result = await this.crm.convertLead(actorOf(req), this.workspace(req), leadId, parsed.data);
+    this.emitAppEvent(this.workspace(req), 'crm.lead.converted', { leadId, result });
+    this.ok(res, result);
   };
 
   publicLeadForm = async (req: Request, res: Response): Promise<void> => {
@@ -159,14 +171,11 @@ export class CrmController extends BaseController {
   moveDealStage = async (req: Request, res: Response): Promise<void> => {
     const parsed = moveDealStageBodySchema.safeParse(req.body);
     if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
-    const deal = await this.crm.moveDealStage(
-      actorOf(req),
-      this.workspace(req),
-      parseUuidParam(req.params.dealId, 'dealId'),
-      parsed.data,
-    );
-    this.emitAppEvent(this.workspace(req), 'crm.deal.stage_changed', { deal, stageId: parsed.data.stageId });
-    this.ok(res, deal);
+    const workspaceId = this.workspace(req);
+    const dealId = parseUuidParam(req.params.dealId, 'dealId');
+    const board = await this.crm.moveDealStage(actorOf(req), workspaceId, dealId, parsed.data);
+    void this.emitDealEvents(req, workspaceId, dealId, parsed.data.stageId);
+    this.ok(res, board);
   };
 
   createDeal = async (req: Request, res: Response): Promise<void> => {

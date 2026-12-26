@@ -24,6 +24,7 @@ import type { Actor } from '../../types/actor.js';
 import type { PeopleAccess, PeopleScope } from './people-access.js';
 import type { PeopleNotifier } from './people-notifier.js';
 import { canActOnTask, canViewWorkflow, detailUrl, mineUrl, redactTask, slugFor } from './workflow-common.js';
+import { workflowHooks } from './workflow-hooks.js';
 import type { WorkflowProgress } from './workflow-progress.js';
 import type { WorkflowService } from './workflow.service.js';
 
@@ -82,6 +83,7 @@ export class WorkflowTaskService {
       // HR entering a submission for someone else is its own review; everyone else waits for HR.
       const onBehalf = scope.isHr && scope.selfEmployeeId !== ctx.employeeId;
       const next = !ctx.requiresReview ? 'completed' : onBehalf ? 'verified' : 'submitted';
+      if (next !== 'submitted') await workflowHooks.beforeTaskDone(tx, this.hookContext(ctx, actor.userId, 'submit'));
       await this.tasks.patch(tx, ctx.id, {
         status: next,
         data,
@@ -118,6 +120,7 @@ export class WorkflowTaskService {
       const now = new Date();
       const approved = input.action === 'approve';
       const status = approved ? 'verified' : input.action === 'reject' ? 'rejected' : 'in_progress';
+      if (approved) await workflowHooks.beforeTaskDone(tx, this.hookContext(ctx, actor.userId, 'review'));
       await this.tasks.patch(tx, ctx.id, {
         status,
         reviewerNotes: input.notes ?? (approved ? null : input.action === 'reject' ? 'Task rejected' : 'Changes requested'),
@@ -149,6 +152,7 @@ export class WorkflowTaskService {
       this.access.requireHr(scope, 'Only HR can skip tasks');
       this.assertOpenWorkflow(ctx);
       if (FINISHED.includes(ctx.status)) throw new ConflictError('TASK_FINISHED', 'This task is already finished');
+      await workflowHooks.beforeTaskDone(tx, this.hookContext(ctx, actor.userId, 'skip'));
       await this.tasks.patch(tx, ctx.id, {
         status: 'skipped',
         reviewerNotes: notes ?? null,
@@ -244,6 +248,64 @@ export class WorkflowTaskService {
     }
   }
 
+  /**
+   * Completes open tasks of one type that another module has just satisfied for this employee
+   * (policy acknowledged, course completed, exit interview held, settlement paid). A task linked
+   * to a specific record completes only for that record; `includeUnlinked` also completes tasks
+   * of the type that carry no link. Runs inside the caller's transaction.
+   */
+  async completeSatisfied(
+    tx: SqlExecutor,
+    input: {
+      workspaceId: string;
+      employeeId: string;
+      taskType: string;
+      link: { kind: string; id: string } | null;
+      includeUnlinked: boolean;
+      actorUserId: string;
+      note: string;
+    },
+  ): Promise<number> {
+    const rows = await tx.query<{ id: string; kind: WorkflowKind }>(
+      `SELECT t.id, w.kind
+         FROM peo_workflow_tasks t
+         JOIN peo_workflows w ON w.id = t.workflow_id AND w.deleted_at IS NULL
+         LEFT JOIN peo_workflow_template_tasks tt ON tt.id = t.template_task_id
+        WHERE w.workspace_id = $1 AND w.employee_id = $2
+          AND w.status = ANY($3::text[]) AND t.status = ANY($4::text[]) AND t.task_type = $5
+          AND (($6::text IS NOT NULL AND coalesce(t.link_kind, tt.link_kind) = $6 AND coalesce(t.link_id, tt.link_id) = $7::uuid)
+               OR ($8::boolean AND coalesce(t.link_kind, tt.link_kind) IS NULL))
+        ORDER BY t.position`,
+      [
+        input.workspaceId,
+        input.employeeId,
+        OPEN_WORKFLOW,
+        [...WORKABLE, 'submitted'],
+        input.taskType,
+        input.link?.kind ?? null,
+        input.link?.id ?? null,
+        input.includeUnlinked,
+      ],
+    );
+    let completed = 0;
+    for (const row of rows) {
+      const ctx = await this.tasks.findContext(tx, input.workspaceId, row.kind, row.id);
+      if (ctx === null || ctx.blocked) continue;
+      await workflowHooks.beforeTaskDone(tx, this.hookContext(ctx, input.actorUserId, 'submit'));
+      const now = new Date();
+      await this.tasks.patch(tx, ctx.id, {
+        status: 'completed',
+        submissionNotes: input.note,
+        startedAt: ctx.startedAt ?? now,
+        submittedAt: now,
+        completedAt: now,
+      });
+      await this.afterChange(tx, ctx, row.kind, input.actorUserId);
+      completed += 1;
+    }
+    return completed;
+  }
+
   private assertWorkable(ctx: TaskContext): void {
     this.assertOpenWorkflow(ctx);
     if (!WORKABLE.includes(ctx.status)) {
@@ -252,6 +314,21 @@ export class WorkflowTaskService {
     if (ctx.blocked) {
       throw new DomainError('TASK_BLOCKED', `Finish "${ctx.dependsOnName ?? 'the previous task'}" first`);
     }
+  }
+
+  private hookContext(ctx: TaskContext, actorUserId: string, via: 'submit' | 'review' | 'skip') {
+    return {
+      workspaceId: ctx.workspaceId,
+      organizationId: ctx.organizationId,
+      kind: ctx.kind,
+      workflowId: ctx.workflowId,
+      employeeId: ctx.employeeId,
+      actorUserId,
+      taskId: ctx.id,
+      taskType: ctx.taskType,
+      taskName: ctx.name,
+      via,
+    };
   }
 
   private submitterUser(ctx: TaskContext): string | null {

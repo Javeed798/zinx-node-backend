@@ -75,6 +75,7 @@ export class UserRepository extends BaseRepository<User, string, UserRecord> {
     try {
       if (existing === null) {
         await manager.insert(UserRecord, row);
+        entity.markStored();
         return;
       }
 
@@ -83,7 +84,7 @@ export class UserRepository extends BaseRepository<User, string, UserRecord> {
         .update(UserRecord)
         .set(row)
         .where('id = :id', { id: entity.id })
-        .andWhere('version = :version', { version: entity.version - 1 })
+        .andWhere('version = :version', { version: entity.storedVersion })
         .execute();
 
       if (result.affected === 0) {
@@ -93,6 +94,7 @@ export class UserRepository extends BaseRepository<User, string, UserRecord> {
           { id: entity.id },
         );
       }
+      entity.markStored();
     } catch (error) {
       if (error instanceof ConflictError) {
         throw error;

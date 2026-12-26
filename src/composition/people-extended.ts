@@ -59,6 +59,7 @@ import {
 import { ProbationService } from '../services/people/extended/probation.service.js';
 import { PromotionService } from '../services/people/extended/promotion.service.js';
 import { TransferService } from '../services/people/extended/transfer.service.js';
+import type { EmploymentChanges } from '../services/people/extended/employment-changes.js';
 import type { PeopleAccess } from '../services/people/people-access.js';
 import type { PeopleNotifier } from '../services/people/people-notifier.js';
 
@@ -71,6 +72,7 @@ type ExtendedDeps = {
   readonly permit: RequirePermissionFactory;
   readonly access: PeopleAccess;
   readonly notifier: PeopleNotifier;
+  readonly changes?: EmploymentChanges;
 };
 
 /** All `peo_*` extended nav modules (lifecycle, recruitment, performance, finance, ops). */
@@ -78,8 +80,8 @@ export function createExtendedModule(deps: ExtendedDeps): PeopleExtendedModule {
   const { sql, permit, access, notifier } = deps;
   const extended = new ExtendedAccess(access);
 
-  const transfers = new TransferService(sql, access, notifier);
-  const promotions = new PromotionService(sql, access, notifier);
+  const transfers = new TransferService(sql, access, notifier, deps.changes ?? null);
+  const promotions = new PromotionService(sql, access, notifier, deps.changes ?? null);
   const probations = new ProbationService(sql, access);
   const jobs = new JobService(sql, access);
   const candidates = new CandidateService(sql, access);

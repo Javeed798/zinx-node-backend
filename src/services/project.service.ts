@@ -5,6 +5,7 @@ import type { AppConfig } from '../config/app-config.js';
 import type {
   CreateProjectBody,
   InviteProjectMembersBody,
+  ReplacePinsBody,
   UpdateProjectBody,
 } from '../dtos/project.schema.js';
 import { AuthorizationError } from '../errors/authorization-error.js';
@@ -24,6 +25,9 @@ import {
   type ProjectRow,
   type BoardCardRow,
 } from '../repositories/project.repository.js';
+import { WorkspaceOverviewRepository } from '../repositories/workspace-overview.repository.js';
+import { WorkspaceSearchRepository } from '../repositories/workspace-search.repository.js';
+import { UserPinRepository } from '../repositories/user-pin.repository.js';
 import { hashToken, randomToken } from '../security/token-hash.js';
 import type { Actor } from '../types/actor.js';
 
@@ -48,6 +52,9 @@ type OutboundInvite = {
 
 export class ProjectService {
   private readonly projects = new ProjectRepository();
+  private readonly overviewRows = new WorkspaceOverviewRepository();
+  private readonly searchRows = new WorkspaceSearchRepository();
+  private readonly pinRows = new UserPinRepository();
 
   constructor(
     private readonly sql: UnitOfWork,
@@ -212,6 +219,14 @@ export class ProjectService {
     });
   }
 
+  async teams(actor: Actor, workspaceId: string, projectId: string) {
+    return this.sql.read(async (tx) => {
+      const access = await this.access(tx, actor, workspaceId);
+      await this.visibleProject(tx, access.seeAll, actor.userId, workspaceId, projectId);
+      return { items: await this.projects.linkedTeams(tx, projectId) };
+    });
+  }
+
   async invitations(
     actor: Actor,
     workspaceId: string,
@@ -261,6 +276,85 @@ export class ProjectService {
         projectId,
         taskId,
       );
+    });
+  }
+
+  async overview(actor: Actor, workspaceId: string) {
+    return this.sql.read(async (tx) => {
+      const { seeAll } = await this.access(tx, actor, workspaceId);
+      const scope = [tx, workspaceId, actor.userId, seeAll] as const;
+      const totals = await this.overviewRows.totals(...scope);
+      const me = await this.overviewRows.me(...scope);
+      const attention = await this.overviewRows.attention(...scope);
+      const week = await this.overviewRows.week(...scope);
+      const daily = await this.overviewRows.daily(...scope, 84);
+      const priorities = await this.overviewRows.priorities(...scope);
+      const types = await this.overviewRows.types(...scope);
+      const workload = await this.overviewRows.workload(...scope);
+      const projects = await this.overviewRows.projects(...scope);
+      const events = await this.overviewRows.events(tx, workspaceId, actor.userId);
+      const docs = await this.overviewRows.docs(tx, workspaceId);
+      const teams = await this.overviewRows.teams(tx, workspaceId);
+      const activity = await this.overviewRows.activity(tx, workspaceId);
+      const crm = seeAll
+        ? {
+            ...(await this.overviewRows.crm(tx, workspaceId)),
+            stages: await this.overviewRows.stages(tx, workspaceId),
+          }
+        : null;
+      const people = seeAll ? await this.overviewRows.people(tx, workspaceId) : null;
+      return {
+        generatedAt: new Date().toISOString(),
+        totals,
+        me,
+        attention,
+        week,
+        daily,
+        priorities,
+        types,
+        workload,
+        projects,
+        events: events.map((event) => ({
+          ...event,
+          startsAt: iso(event.startsAt),
+          endsAt: iso(event.endsAt),
+        })),
+        docs: docs.map((doc) => ({ ...doc, updatedAt: iso(doc.updatedAt) })),
+        teams,
+        activity: activity.map((row) => ({ ...row, createdAt: iso(row.createdAt) })),
+        crm,
+        people,
+      };
+    });
+  }
+
+  async search(actor: Actor, workspaceId: string, query: string) {
+    const term = query.trim().slice(0, 80);
+    if (term.length < 2) return { query: term, hits: [] };
+    return this.sql.read(async (tx) => {
+      const { seeAll } = await this.access(tx, actor, workspaceId);
+      const hits = await this.searchRows.search(tx, workspaceId, actor.userId, seeAll, term);
+      return { query: term, hits };
+    });
+  }
+
+  async pins(actor: Actor, workspaceId: string) {
+    return this.sql.read(async (tx) => {
+      await this.access(tx, actor, workspaceId);
+      return { pins: await this.pinRows.list(tx, actor.userId, workspaceId) };
+    });
+  }
+
+  async replacePins(actor: Actor, workspaceId: string, input: ReplacePinsBody) {
+    const prefix = `/w/${workspaceId}/`;
+    const seen = new Set<string>();
+    const pins = input.pins
+      .filter((pin) => pin.href.includes(prefix) && !seen.has(pin.href) && seen.add(pin.href))
+      .map((pin) => ({ href: pin.href, label: pin.label, hint: pin.hint?.length ? pin.hint : null }));
+    return this.sql.run(async (tx) => {
+      await this.access(tx, actor, workspaceId);
+      await this.pinRows.replace(tx, actor.userId, workspaceId, pins);
+      return { pins };
     });
   }
 
@@ -646,6 +740,10 @@ function unchanged(invitation: InvitationRow, status: DecisionResult['status']):
 function displayName(person: PersonRow): string {
   const name = `${person.firstName} ${person.lastName}`.trim();
   return name.length > 0 ? name : person.email;
+}
+
+function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 function blankToNull(value: string | undefined): string | null {

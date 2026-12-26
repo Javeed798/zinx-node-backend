@@ -1,10 +1,4 @@
-import { IsNull } from 'typeorm';
-
-import { orm } from '../database/orm.js';
 import type { PageQuery } from '../http/page.js';
-import { ProjectTaskCheckRecord } from '../persistence/project-task-check.record.js';
-import { ProjectTaskRecord } from '../persistence/project-task.record.js';
-import { UserRecord } from '../persistence/user.record.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 
 export type TaskListFilter = {
@@ -35,6 +29,7 @@ export type TaskRow = {
   assigneeFirstName: string | null;
   assigneeLastName: string | null;
   assigneeEmail: string | null;
+  assigneeEmployeeId?: string | null;
   assignedBy: string | null;
   assignedByFirstName: string | null;
   assignedByLastName: string | null;
@@ -119,6 +114,8 @@ const TASK_COLUMNS = `
   au.first_name AS "assigneeFirstName",
   au.last_name AS "assigneeLastName",
   au.email AS "assigneeEmail",
+  (SELECT e.id FROM peo_employees e JOIN prj_projects ep ON ep.id = t.project_id
+    WHERE e.user_id = t.assignee_id AND e.workspace_id = ep.workspace_id AND e.deleted_at IS NULL LIMIT 1) AS "assigneeEmployeeId",
   t.assigned_by AS "assignedBy",
   bu.first_name AS "assignedByFirstName",
   bu.last_name AS "assignedByLastName",
@@ -217,14 +214,11 @@ export class TaskRepository {
   }
 
   async parentId(sql: SqlExecutor, taskId: string): Promise<string | null> {
-    // const rows = await sql.query<{ parentId: string | null }>(
-    //   `SELECT parent_id AS "parentId" FROM prj_tasks WHERE id = $1 AND deleted_at IS NULL`,
-    //   [taskId],
-    // );
-    const row = await orm().findOne(ProjectTaskRecord, {
-      where: { id: taskId, deletedAt: IsNull() },
-    });
-    return row?.parentId ?? null;
+    const rows = await sql.query<{ parentId: string | null }>(
+      `SELECT parent_id AS "parentId" FROM prj_tasks WHERE id = $1 AND deleted_at IS NULL`,
+      [taskId],
+    );
+    return rows[0]?.parentId ?? null;
   }
 
   async insert(
@@ -353,24 +347,13 @@ export class TaskRepository {
   }
 
   async listChecks(sql: SqlExecutor, taskId: string): Promise<CheckRow[]> {
-    // return sql.query<CheckRow>(
-    //   `SELECT id, task_id AS "taskId", label, done, position
-    //      FROM prj_task_checks
-    //     WHERE task_id = $1
-    //     ORDER BY position, created_at`,
-    //   [taskId],
-    // );
-    const rows = await orm().find(ProjectTaskCheckRecord, {
-      where: { taskId },
-      order: { position: 'ASC', createdAt: 'ASC' },
-    });
-    return rows.map((row) => ({
-      id: row.id,
-      taskId: row.taskId,
-      label: row.label,
-      done: row.done,
-      position: row.position,
-    }));
+    return sql.query<CheckRow>(
+      `SELECT id, task_id AS "taskId", label, done, position
+         FROM prj_task_checks
+        WHERE task_id = $1
+        ORDER BY position, created_at`,
+      [taskId],
+    );
   }
 
   async insertCheck(sql: SqlExecutor, id: string, taskId: string, label: string): Promise<void> {
@@ -406,14 +389,12 @@ export class TaskRepository {
   }
 
   async findCreator(sql: SqlExecutor, userId: string): Promise<TaskCreatorRow | null> {
-    // const rows = await sql.query<TaskCreatorRow>(
-    //   `SELECT id, first_name AS "firstName", last_name AS "lastName", email
-    //      FROM core_users WHERE id = $1`,
-    //   [userId],
-    // );
-    const row = await orm().findOne(UserRecord, { where: { id: userId } });
-    if (row === null) return null;
-    return { id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email };
+    const rows = await sql.query<TaskCreatorRow>(
+      `SELECT id, first_name AS "firstName", last_name AS "lastName", email
+         FROM core_users WHERE id = $1`,
+      [userId],
+    );
+    return rows[0] ?? null;
   }
 
   async sumTrackedMinutes(sql: SqlExecutor, taskId: string): Promise<number> {
@@ -438,7 +419,7 @@ export class TaskRepository {
               c.created_at AS "createdAt"
          FROM prj_task_comments c
          JOIN core_users u ON u.id = c.author_id
-        WHERE c.task_id = $1
+        WHERE c.task_id = $1 AND c.deleted_at IS NULL
         ORDER BY c.created_at ASC`,
       [taskId],
     );
@@ -507,7 +488,7 @@ export class TaskRepository {
                left(c.body, 120)
           FROM prj_task_comments c
           JOIN core_users u ON u.id = c.author_id
-         WHERE c.task_id = $1
+         WHERE c.task_id = $1 AND c.deleted_at IS NULL
         UNION ALL
         SELECT 'attachment', 'Attached', f.file_name, a.created_at, f.category
           FROM prj_task_attachments a

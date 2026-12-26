@@ -4,7 +4,7 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const crmListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
   q: z.string().trim().max(200).optional(),
   status: z.string().trim().optional(),
   scope: z.enum(['mine', 'all']).default('all'),
@@ -56,7 +56,7 @@ export const crmDealListQuerySchema = crmListQuerySchema.extend({
 export type CrmDealListQuery = z.output<typeof crmDealListQuerySchema>;
 
 export const crmActivityListQuerySchema = crmListQuerySchema.extend({
-  kind: z.enum(['task', 'call', 'meeting', 'note']).optional(),
+  kind: z.enum(['task', 'call', 'meeting', 'note', 'email']).optional(),
   activityStatus: z.enum(['open', 'done']).optional(),
   dueWindow: z.enum(['overdue', 'today', 'upcoming']).optional(),
   leadId: z.string().uuid().optional(),
@@ -66,7 +66,7 @@ export const crmActivityListQuerySchema = crmListQuerySchema.extend({
 export type CrmActivityListQuery = z.output<typeof crmActivityListQuerySchema>;
 
 export const createActivityBodySchema = z.object({
-  kind: z.enum(['task', 'call', 'meeting', 'note']),
+  kind: z.enum(['task', 'call', 'meeting', 'note', 'email']),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(8000).optional().nullable(),
   dueAt: z.string().datetime().optional().nullable(),
@@ -76,6 +76,7 @@ export const createActivityBodySchema = z.object({
   leadId: z.string().uuid().optional().nullable(),
   dealId: z.string().uuid().optional().nullable(),
   ownerUserId: z.string().uuid().optional().nullable(),
+  status: z.enum(['open', 'done']).optional(),
 });
 export type CreateActivityBody = z.output<typeof createActivityBodySchema>;
 
@@ -231,6 +232,8 @@ export const updateDealBodySchema = z.object({
   ownerUserId: z.string().uuid().optional().nullable(),
   onboardingProjectId: z.string().uuid().optional().nullable(),
   archived: z.boolean().optional(),
+  forecastCategory: z.enum(['pipeline', 'best_case', 'commit', 'omitted']).optional(),
+  nextStep: z.string().trim().max(500).optional().nullable(),
 });
 export type UpdateDealBody = z.output<typeof updateDealBodySchema>;
 

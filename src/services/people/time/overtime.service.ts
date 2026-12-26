@@ -49,7 +49,7 @@ export class OvertimeService {
         },
         page,
       );
-      return pageOf(found.items, found.total, page);
+      return { ...pageOf(found.items, found.total, page), stats: found.stats };
     });
   }
 

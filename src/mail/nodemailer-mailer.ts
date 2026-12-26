@@ -27,10 +27,22 @@ export class NodemailerMailer implements Mailer {
   async send(message: MailMessage): Promise<void> {
     try {
       const info = await this.transport.sendMail({
-        from: this.config.mailFrom,
+        from: message.fromName ? { name: message.fromName, address: senderAddress(this.config.mailFrom) } : this.config.mailFrom,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
         to: message.to,
         subject: message.subject,
         text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+        ...(message.attachments?.length
+          ? {
+              attachments: message.attachments.map((file) => ({
+                filename: file.filename,
+                content: file.content,
+                contentType: file.contentType,
+              })),
+            }
+          : {}),
+        ...(message.icalEvent ? { icalEvent: { method: message.icalEvent.method, content: message.icalEvent.content } } : {}),
       });
 
       this.logger.info(
@@ -50,4 +62,9 @@ export class NodemailerMailer implements Mailer {
       });
     }
   }
+}
+
+/** `"Name <addr@x>"` or `addr@x` → `addr@x`. */
+function senderAddress(from: string): string {
+  return from.match(/<([^>]+)>/)?.[1] ?? from;
 }

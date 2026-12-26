@@ -51,7 +51,11 @@ export type PersonRow = {
 export type MemberRow = PersonRow & {
   role: string;
   joinedAt: Date;
+  /** Their People profile in the project's workspace, when HR has one. */
+  employeeId?: string | null;
 };
+
+export type ProjectTeamRow = { id: string; name: string; memberCount: number; linkedAt: Date };
 
 export type InvitationRow = {
   id: string;
@@ -421,7 +425,10 @@ export class ProjectRepository {
     const rows = await sql.query<{ id: string }>(
       `UPDATE prj_projects
           SET deleted_at = now(),
-              status = 'archived',
+              status_id = coalesce(
+                (SELECT id FROM cfg_options
+                  WHERE organization_id IS NULL AND kind = 'status' AND code = 'archived' AND deleted_at IS NULL),
+                status_id),
               version = version + 1,
               updated_at = now()
         WHERE id = $1
@@ -493,6 +500,18 @@ export class ProjectRepository {
     return rows[0] ?? null;
   }
 
+  /** Teams whose members reach this project through a team link. */
+  async linkedTeams(sql: SqlExecutor, projectId: string): Promise<ProjectTeamRow[]> {
+    return sql.query<ProjectTeamRow>(
+      `SELECT t.id, t.name, tp.linked_at AS "linkedAt",
+              (SELECT count(*)::int FROM wrk_team_members tm WHERE tm.team_id = t.id) AS "memberCount"
+         FROM wrk_team_projects tp JOIN wrk_teams t ON t.id = tp.team_id AND t.deleted_at IS NULL
+        WHERE tp.project_id = $1
+        ORDER BY t.name`,
+      [projectId],
+    );
+  }
+
   async listMembers(
     sql: SqlExecutor,
     projectId: string,
@@ -511,9 +530,12 @@ export class ProjectRepository {
               u.first_name AS "firstName",
               u.last_name AS "lastName",
               m.role,
-              m.joined_at AS "joinedAt"
+              m.joined_at AS "joinedAt",
+              e.id AS "employeeId"
          FROM prj_members m
          JOIN core_users u ON u.id = m.user_id
+         JOIN prj_projects p ON p.id = m.project_id
+         LEFT JOIN peo_employees e ON e.user_id = m.user_id AND e.workspace_id = p.workspace_id AND e.deleted_at IS NULL
         WHERE m.project_id = $1
         ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'member' THEN 1 ELSE 2 END,
                  u.first_name

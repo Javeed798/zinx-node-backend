@@ -29,6 +29,7 @@ import type { OnboardingStep } from '../types/organization.js';
 import type { RedisClient } from '../cache/redis-client.js';
 import { OutboxMessageBuilder, Topics } from '../platform/messaging/message.js';
 import type { OutboxRelay } from '../platform/messaging/outbox.js';
+import type { MfaSecret, MfaService } from './mfa.service.js';
 import type { SessionCache } from './session-cache.js';
 import type { WorkspacePolicyGuard } from './workspace-policy-guard.js';
 import type { WorkspaceSettingsReader } from './workspace-settings-reader.js';
@@ -62,6 +63,18 @@ export interface AuthenticatedResult {
   readonly canInvite: boolean;
 }
 
+/** Password was right; the user still has to pass (or enroll in) two-factor sign-in. */
+export interface MfaChallengeResult {
+  readonly mfaRequired: true;
+  readonly challengeToken: string;
+  readonly enrollmentRequired: boolean;
+  readonly expiresIn: number;
+}
+
+export function isMfaChallenge(result: AuthenticatedResult | MfaChallengeResult): result is MfaChallengeResult {
+  return 'mfaRequired' in result;
+}
+
 export class AuthService {
   constructor(
     private readonly clock: Clock,
@@ -84,6 +97,7 @@ export class AuthService {
     private readonly roleSeeder: RoleSeeder,
     private readonly settingsReader: WorkspaceSettingsReader,
     private readonly policy: WorkspacePolicyGuard,
+    private readonly mfa: MfaService,
   ) {}
 
   async signup(input: SignupInput): Promise<User> {
@@ -99,7 +113,7 @@ export class AuthService {
       );
     }
 
-    const living = await this.users.countAlive();
+    const living = this.config.nodeEnv === 'development' ? 0 : await this.users.countAlive();
     if (living > 0) {
       throw new ConflictError(
         'SIGNUP_CLOSED',
@@ -134,7 +148,7 @@ export class AuthService {
     try {
       await this.database.transaction(async (manager) => {
         await this.users.save(user, manager);
-        await this.roleSeeder.assignAllSystemRoles(user.id, manager);
+        await this.roleSeeder.assignOwnerRole(user.id, manager);
         await this.otps.save(otp, manager);
         await this.navSeeder.ensure(manager);
         await this.roleSeeder.seedSpecialistGrants(manager);
@@ -194,7 +208,7 @@ export class AuthService {
     email: string,
     password: string,
     meta: { userAgent?: string; ip?: string },
-  ): Promise<AuthenticatedResult> {
+  ): Promise<AuthenticatedResult | MfaChallengeResult> {
     const normalised = User.assertEmail(email);
     await this.assertLoginNotRateLimited(normalised);
 
@@ -222,10 +236,127 @@ export class AuthService {
     const profile = await this.settingsReader.profileForUser(user);
     this.policy.assertPasswordLoginAllowed(profile);
     this.policy.assertLoginNetwork(profile, meta.ip);
+    await this.redis.del(this.loginAttemptsKey(normalised));
+
+    const enrolled = await this.mfa.isEnabled(user.id);
+    const required = this.policy.mfaRequired(profile, await this.roles.summariseForUser(user));
+    if (enrolled || required) {
+      const challengeToken = await this.mfa.openChallenge({ userId: user.id, enrollment: !enrolled });
+      return { mfaRequired: true, challengeToken, enrollmentRequired: !enrolled, expiresIn: this.mfa.challengeTtlSeconds };
+    }
+
     user.recordSuccessfulLogin(this.clock);
     await this.users.save(user);
-    await this.redis.del(this.loginAttemptsKey(normalised));
     return this.openSession(user, meta, profile);
+  }
+
+  /** Second step of sign-in: a code from the authenticator app, or a one-time recovery code. */
+  async completeMfaLogin(
+    challengeToken: string,
+    input: { code?: string; recoveryCode?: string },
+    meta: { userAgent?: string; ip?: string },
+  ): Promise<AuthenticatedResult & { usedRecoveryCode: boolean }> {
+    const challenge = await this.mfa.readChallenge(challengeToken);
+    if (challenge.enrollment) {
+      throw new ConflictError('MFA_ENROLLMENT_REQUIRED', 'Set up an authenticator app to finish signing in');
+    }
+    let used: { usedRecoveryCode: boolean };
+    try {
+      used = await this.mfa.verify(challenge.userId, input);
+    } catch (error) {
+      await this.mfa.failChallenge(challengeToken);
+      throw error;
+    }
+    await this.mfa.closeChallenge(challengeToken);
+    const user = await this.requireUserById(challenge.userId);
+    user.assertCanLogin(this.clock.now());
+    user.recordSuccessfulLogin(this.clock);
+    await this.users.save(user);
+    return { ...(await this.openSession(user, meta)), usedRecoveryCode: used.usedRecoveryCode };
+  }
+
+  /** Users whose organization requires two-factor sign-in set it up during sign-in, before any session exists. */
+  async beginMfaEnrollment(challengeToken: string): Promise<MfaSecret> {
+    const challenge = await this.mfa.readChallenge(challengeToken);
+    if (!challenge.enrollment) throw new ConflictError('MFA_ALREADY_ENABLED', 'Two-factor sign-in is already set up');
+    const user = await this.requireUserById(challenge.userId);
+    return this.mfa.beginSetup(user.id, user.email);
+  }
+
+  async completeMfaEnrollment(
+    challengeToken: string,
+    code: string,
+    meta: { userAgent?: string; ip?: string },
+  ): Promise<AuthenticatedResult & { recoveryCodes: string[] }> {
+    const challenge = await this.mfa.readChallenge(challengeToken);
+    if (!challenge.enrollment) throw new ConflictError('MFA_ALREADY_ENABLED', 'Two-factor sign-in is already set up');
+    let codes: { recoveryCodes: string[] };
+    try {
+      codes = await this.mfa.confirmSetup(challenge.userId, code);
+    } catch (error) {
+      await this.mfa.failChallenge(challengeToken);
+      throw error;
+    }
+    await this.mfa.closeChallenge(challengeToken);
+    const user = await this.requireUserById(challenge.userId);
+    user.assertCanLogin(this.clock.now());
+    user.recordSuccessfulLogin(this.clock);
+    await this.users.save(user);
+    return { ...(await this.openSession(user, meta)), recoveryCodes: codes.recoveryCodes };
+  }
+
+  async mfaStatus(actor: Actor) {
+    const user = await this.requireUserById(actor.userId);
+    const profile = await this.settingsReader.profileForUser(user);
+    const required = this.policy.mfaRequired(profile, await this.roles.summariseForUser(user));
+    return { ...(await this.mfa.status(user.id)), required };
+  }
+
+  async beginMfaSetup(actor: Actor, password: string): Promise<MfaSecret> {
+    const user = await this.requireUserById(actor.userId);
+    await this.assertPassword(user, password);
+    return this.mfa.beginSetup(user.id, user.email);
+  }
+
+  async confirmMfaSetup(actor: Actor, code: string): Promise<{ recoveryCodes: string[] }> {
+    const result = await this.mfa.confirmSetup(actor.userId, code);
+    await this.revokeOtherSessions(actor);
+    return result;
+  }
+
+  async disableMfa(actor: Actor, input: { password: string; code?: string; recoveryCode?: string }): Promise<void> {
+    const user = await this.requireUserById(actor.userId);
+    await this.assertPassword(user, input.password);
+    const profile = await this.settingsReader.profileForUser(user);
+    if (this.policy.mfaRequired(profile, await this.roles.summariseForUser(user))) {
+      throw new ConflictError('MFA_REQUIRED_BY_POLICY', 'Your organization requires two-factor sign-in, so it cannot be turned off');
+    }
+    await this.mfa.verify(user.id, input);
+    await this.mfa.disable(user.id);
+  }
+
+  async regenerateRecoveryCodes(actor: Actor, code: string): Promise<{ recoveryCodes: string[] }> {
+    return this.mfa.regenerateRecoveryCodes(actor.userId, code);
+  }
+
+  async resetMfaForUser(actor: Actor, userId: string): Promise<void> {
+    await this.mfa.resetForUser(actor, userId);
+    await this.revokeEverySession(userId);
+  }
+
+  private async assertPassword(user: User, password: string): Promise<void> {
+    if (!(await this.hasher.verify(user.passwordHash, password))) {
+      throw new AuthenticationError('INVALID_CREDENTIALS', 'Password is wrong');
+    }
+  }
+
+  private async revokeOtherSessions(actor: Actor): Promise<void> {
+    for (const session of await this.sessions.listByUser(actor.userId)) {
+      if (session.id === actor.sessionId) continue;
+      session.revoke(this.clock.now());
+      await this.sessions.save(session);
+      await this.sessionCache.drop(session.id);
+    }
   }
 
   async activateWorkspace(
@@ -486,8 +617,6 @@ export class AuthService {
   ): Promise<AuthenticatedResult> {
     const profile = profileHint ?? (await this.settingsReader.profileForUser(user));
     this.policy.assertLoginNetwork(profile, meta.ip);
-    const summary = await this.roles.summariseForUser(user);
-    this.policy.assertMfaPolicy(profile, summary);
     await this.policy.trimConcurrentSessions(user.id, profile, this.clock.now());
 
     const { session, refreshToken } = Session.open(
@@ -624,8 +753,8 @@ export class AuthService {
   ): Promise<void> {
     const subject =
       purpose === 'email_verify'
-        ? 'Your Zinx verification code'
-        : 'Your Zinx password reset code';
+        ? 'Your Holqen verification code'
+        : 'Your Holqen password reset code';
 
     try {
       await this.mailer.send({

@@ -43,7 +43,7 @@ export const createEmployeeBodySchema = z.object({
   ...fields,
   /** RBAC role for the new user account (defaults to the workspace member role). */
   roleId: z.uuid().optional(),
-  /** Create a Zinx login (default true). Login stays disabled until onboarding completes. */
+  /** Create a Holqen login (default true). Login stays disabled until onboarding completes. */
   enableLogin: z.boolean().optional(),
   /** Override temp password (default `Password@123`). User must change it on first sign-in. */
   password: z.string().max(128).optional(),

@@ -12,13 +12,39 @@ import { actorOf } from '../../http/actor.js';
 import { readPage } from '../../http/page.js';
 import { parseUuidParam } from '../../http/request-params.js';
 import { zodDetails } from '../../http/zod-details.js';
+import type { EmployeeOverviewService } from '../../services/people/employee-overview.service.js';
 import type { EmployeeService } from '../../services/people/employee.service.js';
 import { BaseController } from '../base.controller.js';
 
 export class EmployeeController extends BaseController {
-  constructor(private readonly employees: EmployeeService) {
+  constructor(
+    private readonly employees: EmployeeService,
+    private readonly overviews: EmployeeOverviewService | null = null,
+  ) {
     super();
   }
+
+  overview = async (req: Request, res: Response): Promise<void> => {
+    if (!this.overviews) throw new ValidationError({ employeeId: 'Overview is not available' });
+    this.ok(
+      res,
+      await this.overviews.overview(actorOf(req), this.workspace(req), parseUuidParam(req.params.employeeId, 'employeeId')),
+    );
+  };
+
+  timeline = async (req: Request, res: Response): Promise<void> => {
+    if (!this.overviews) throw new ValidationError({ employeeId: 'Timeline is not available' });
+    const limit = Number(req.query.limit ?? 100);
+    this.ok(
+      res,
+      await this.overviews.timeline(
+        actorOf(req),
+        this.workspace(req),
+        parseUuidParam(req.params.employeeId, 'employeeId'),
+        Number.isFinite(limit) ? limit : 100,
+      ),
+    );
+  };
 
   private workspace(req: Request): string {
     return parseUuidParam(req.params.workspaceId, 'workspaceId');

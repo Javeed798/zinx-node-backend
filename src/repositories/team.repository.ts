@@ -21,6 +21,8 @@ export type TeamMemberRow = {
   email: string;
   role: string;
   joinedAt: string;
+  /** Their People profile in the team's workspace, when HR has one. */
+  employeeId: string | null;
 };
 
 export type TeamProjectRow = {
@@ -155,6 +157,19 @@ export class TeamRepository {
     );
   }
 
+  /** Archive: the team disappears from lists; its members and project links are released. */
+  async archive(sql: SqlExecutor, workspaceId: string, teamId: string): Promise<boolean> {
+    const rows = await sql.query(
+      `UPDATE wrk_teams SET deleted_at = now(), updated_at = now()
+        WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL RETURNING id`,
+      [teamId, workspaceId],
+    );
+    if (rows.length === 0) return false;
+    await sql.query(`DELETE FROM wrk_team_projects WHERE team_id = $1`, [teamId]);
+    await sql.query(`DELETE FROM wrk_team_members WHERE team_id = $1`, [teamId]);
+    return true;
+  }
+
   async removeMember(sql: SqlExecutor, teamId: string, userId: string): Promise<boolean> {
     const rows = await sql.query<{ role: string }>(
       `DELETE FROM wrk_team_members WHERE team_id = $1 AND user_id = $2 RETURNING role`,
@@ -199,9 +214,12 @@ export class TeamRepository {
               NULLIF(trim(u.first_name || ' ' || u.last_name), '') AS name,
               u.email,
               m.role,
-              m.joined_at AS "joinedAt"
+              m.joined_at AS "joinedAt",
+              e.id AS "employeeId"
          FROM wrk_team_members m
          JOIN core_users u ON u.id = m.user_id
+         JOIN wrk_teams t ON t.id = m.team_id
+         LEFT JOIN peo_employees e ON e.user_id = m.user_id AND e.workspace_id = t.workspace_id AND e.deleted_at IS NULL
         WHERE m.team_id = $1
         ORDER BY CASE m.role WHEN 'lead' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END, u.first_name`,
       [teamId],

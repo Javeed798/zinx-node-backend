@@ -76,6 +76,11 @@ export class InvitationController extends BaseController {
     );
   };
 
+  resend = async (req: Request, res: Response): Promise<void> => {
+    const item = await this.invitations.resend(actorOf(req), parseUuidParam(req.params.id));
+    this.ok(res, new InvitationResponseDto(item));
+  };
+
   revoke = async (req: Request, res: Response): Promise<void> => {
     const item = await this.invitations.revoke(actorOf(req), parseUuidParam(req.params.id));
     this.ok(res, new InvitationResponseDto(item));

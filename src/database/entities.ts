@@ -6,6 +6,21 @@ import { AutomationWorkflowFolderRecord } from '../persistence/automation-workfl
 import { AutomationWorkflowRecord } from '../persistence/automation-workflow.record.js';
 import { AutomationWorkflowTagRecord } from '../persistence/automation-workflow-tag.record.js';
 import { AutomationWorkflowVersionRecord } from '../persistence/automation-workflow-version.record.js';
+import {
+  AutomationAlertEventRecord,
+  AutomationAlertPolicyRecord,
+  AutomationApiKeyRecord,
+  AutomationCommentRecord,
+  AutomationCustomConnectorRecord,
+  AutomationDeadLetterRecord,
+  AutomationDeploymentRecord,
+  AutomationEnvironmentRecord,
+  AutomationOpsSettingsRecord,
+  AutomationPinDataRecord,
+  AutomationPublishRequestRecord,
+  AutomationSnippetRecord,
+  AutomationWebhookGuardRecord,
+} from '../persistence/automation-ops.records.js';
 import { CfgOptionRecord } from '../persistence/cfg-option.record.js';
 import { CrmCampaignRecord } from '../persistence/crm-campaign.record.js';
 import { CrmCompanyRecord } from '../persistence/crm-company.record.js';
@@ -37,6 +52,38 @@ import { ProjectNotificationRecord } from '../persistence/project-notification.r
 import { ProjectRecord } from '../persistence/project.record.js';
 import { ProjectTaskCheckRecord } from '../persistence/project-task-check.record.js';
 import { ProjectTaskRecord } from '../persistence/project-task.record.js';
+import { PrjSprintRecord } from '../persistence/prj-sprint.record.js';
+import {
+  PrjIntakeFormRecord,
+  PrjIntakeSubmissionRecord,
+  PrjLabelRecord,
+  PrjReleaseRecord,
+  PrjReleaseTaskRecord,
+  PrjSavedViewRecord,
+  PrjSprintSnapshotRecord,
+  PrjTaskAssigneeRecord,
+  PrjTaskCommentRecord,
+  PrjTaskGitLinkRecord,
+  PrjTaskLabelRecord,
+  PrjTaskLinkRecord,
+  PrjTaskRecurrenceRecord,
+  PrjTaskTemplateRecord,
+  PrjTaskWatcherRecord,
+} from '../persistence/work-capability.records.js';
+import {
+  CrmDealRecord,
+  PeoTimesheetEntryRecord,
+  PeoTimesheetRecord,
+  PrjGoalProjectRecord,
+  PrjGitHookRecord,
+  PrjGoalRecord,
+  PrjPortfolioProjectRecord,
+  PrjPortfolioRecord,
+  PrjProjectPortalRecord,
+  PrjTaskAttachmentRecord,
+  PrjTaskTimerRecord,
+  StorageFileRecord,
+} from '../persistence/work-planning.records.js';
 import { RoleNavGrantRecord } from '../persistence/role-nav-grant.record.js';
 import { RoleRecord } from '../persistence/role.record.js';
 import { SessionRecord } from '../persistence/session.record.js';
@@ -56,6 +103,26 @@ import { WorkspaceChatMessageRecord } from '../persistence/workspace-chat-messag
 import { WorkspaceChatSavedMessageRecord } from '../persistence/workspace-chat-saved-message.record.js';
 import { WorkspaceProductRecord } from '../persistence/workspace-product.record.js';
 import { WorkspaceRecord } from '../persistence/workspace.record.js';
+import { ScmBinReplenishmentRuleRecord } from '../persistence/scm-bin-replenishment-rule.record.js';
+import { ScmCrossDockAllocationRecord } from '../persistence/scm-cross-dock-allocation.record.js';
+import { ScmCrossDockSettingsRecord } from '../persistence/scm-cross-dock-settings.record.js';
+import {
+  SlsBillingScheduleRecord,
+  SlsCollectionCaseRecord,
+  SlsCollectionEventRecord,
+  SlsContractLineRecord,
+  SlsContractRecord,
+  SlsDeskSettingsRecord,
+  SlsPortalLinkRecord,
+  SlsPromotionRecord,
+  SlsShippingMethodRecord,
+  SlsStandingOrderLineRecord,
+  SlsStandingOrderRecord,
+  SlsTerritoryCustomerRecord,
+  SlsTerritoryRecord,
+} from '../persistence/sales-desk.records.js';
+import { ScmWarehouseTaskRecord } from '../persistence/scm-warehouse-task.record.js';
+import { ScmZoneOperatorRecord } from '../persistence/scm-zone-operator.record.js';
 
 export const PERSISTENCE_ENTITIES = [
   UserRecord,
@@ -78,6 +145,19 @@ export const PERSISTENCE_ENTITIES = [
   AutomationWorkflowFolderRecord,
   AutomationWorkflowTagRecord,
   AutomationWorkflowVersionRecord,
+  AutomationOpsSettingsRecord,
+  AutomationEnvironmentRecord,
+  AutomationDeploymentRecord,
+  AutomationWebhookGuardRecord,
+  AutomationDeadLetterRecord,
+  AutomationAlertPolicyRecord,
+  AutomationAlertEventRecord,
+  AutomationSnippetRecord,
+  AutomationCustomConnectorRecord,
+  AutomationPinDataRecord,
+  AutomationCommentRecord,
+  AutomationApiKeyRecord,
+  AutomationPublishRequestRecord,
   CrmContactRecord,
   CrmCompanyRecord,
   CrmQuoteRecord,
@@ -104,6 +184,34 @@ export const PERSISTENCE_ENTITIES = [
   ProjectNotificationRecord,
   ProjectTaskRecord,
   ProjectTaskCheckRecord,
+  PrjSprintRecord,
+  PrjLabelRecord,
+  PrjTaskAssigneeRecord,
+  PrjTaskLabelRecord,
+  PrjTaskWatcherRecord,
+  PrjTaskLinkRecord,
+  PrjTaskTemplateRecord,
+  PrjTaskRecurrenceRecord,
+  PrjReleaseRecord,
+  PrjReleaseTaskRecord,
+  PrjSprintSnapshotRecord,
+  PrjSavedViewRecord,
+  PrjIntakeFormRecord,
+  PrjIntakeSubmissionRecord,
+  PrjTaskGitLinkRecord,
+  PrjTaskCommentRecord,
+  CrmDealRecord,
+  PeoTimesheetRecord,
+  PeoTimesheetEntryRecord,
+  PrjGoalRecord,
+  PrjGoalProjectRecord,
+  PrjPortfolioRecord,
+  PrjPortfolioProjectRecord,
+  PrjTaskTimerRecord,
+  PrjProjectPortalRecord,
+  PrjTaskAttachmentRecord,
+  StorageFileRecord,
+  PrjGitHookRecord,
   TeamRecord,
   TeamMemberRecord,
   TeamInvitationRecord,
@@ -116,4 +224,22 @@ export const PERSISTENCE_ENTITIES = [
   WorkspaceChatSavedMessageRecord,
   WorkspaceChatDraftRecord,
   WorkspaceProductRecord,
+  ScmWarehouseTaskRecord,
+  ScmZoneOperatorRecord,
+  ScmBinReplenishmentRuleRecord,
+  ScmCrossDockAllocationRecord,
+  ScmCrossDockSettingsRecord,
+  SlsDeskSettingsRecord,
+  SlsContractRecord,
+  SlsContractLineRecord,
+  SlsPromotionRecord,
+  SlsCollectionCaseRecord,
+  SlsCollectionEventRecord,
+  SlsShippingMethodRecord,
+  SlsTerritoryRecord,
+  SlsTerritoryCustomerRecord,
+  SlsBillingScheduleRecord,
+  SlsStandingOrderRecord,
+  SlsStandingOrderLineRecord,
+  SlsPortalLinkRecord,
 ] as const;

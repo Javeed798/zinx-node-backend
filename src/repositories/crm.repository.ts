@@ -185,14 +185,11 @@ export class CrmLeadRepository {
 
 export class CrmPipelineRepository {
   async findDefault(sql: SqlExecutor, workspaceId: string) {
-    // const rows = await sql.query<{ id: string; name: string }>(
-    //   `SELECT id, name FROM crm_pipelines WHERE workspace_id = $1 AND is_default = true AND deleted_at IS NULL LIMIT 1`,
-    //   [workspaceId],
-    // );
-    const row = await orm().findOne(CrmPipelineRecord, {
-      where: { workspaceId, isDefault: true, deletedAt: IsNull() },
-    });
-    return row === null ? null : { id: row.id, name: row.name };
+    const rows = await sql.query<{ id: string; name: string }>(
+      `SELECT id, name FROM crm_pipelines WHERE workspace_id = $1 AND is_default = true AND deleted_at IS NULL LIMIT 1`,
+      [workspaceId],
+    );
+    return rows[0] ?? null;
   }
 
   async insertPipeline(sql: SqlExecutor, id: string, workspaceId: string, name: string, isDefault: boolean) {
@@ -211,25 +208,12 @@ export class CrmPipelineRepository {
   }
 
   async listStages(sql: SqlExecutor, pipelineId: string): Promise<StageRow[]> {
-    // return sql.query<StageRow>(
-    //   `SELECT id, pipeline_id AS "pipelineId", name, sort_order AS "sortOrder", probability,
-    //           is_won AS "isWon", is_lost AS "isLost"
-    //      FROM crm_pipeline_stages WHERE pipeline_id = $1 ORDER BY sort_order ASC`,
-    //   [pipelineId],
-    // );
-    const rows = await orm().find(CrmPipelineStageRecord, {
-      where: { pipelineId },
-      order: { sortOrder: 'ASC' },
-    });
-    return rows.map((row) => ({
-      id: row.id,
-      pipelineId: row.pipelineId,
-      name: row.name,
-      sortOrder: row.sortOrder,
-      probability: row.probability,
-      isWon: row.isWon,
-      isLost: row.isLost,
-    }));
+    return sql.query<StageRow>(
+      `SELECT id, pipeline_id AS "pipelineId", name, sort_order AS "sortOrder", probability,
+              is_won AS "isWon", is_lost AS "isLost"
+         FROM crm_pipeline_stages WHERE pipeline_id = $1 ORDER BY sort_order ASC`,
+      [pipelineId],
+    );
   }
 
   async findStageByName(sql: SqlExecutor, pipelineId: string, name: string): Promise<StageRow | null> {
@@ -243,25 +227,13 @@ export class CrmPipelineRepository {
   }
 
   async findStage(sql: SqlExecutor, pipelineId: string, stageId: string): Promise<StageRow | null> {
-    // const rows = await sql.query<StageRow>(
-    //   `SELECT id, pipeline_id AS "pipelineId", name, sort_order AS "sortOrder", probability,
-    //           is_won AS "isWon", is_lost AS "isLost"
-    //      FROM crm_pipeline_stages WHERE pipeline_id = $1 AND id = $2`,
-    //   [pipelineId, stageId],
-    // );
-    const row = await orm().findOne(CrmPipelineStageRecord, {
-      where: { pipelineId, id: stageId },
-    });
-    if (row === null) return null;
-    return {
-      id: row.id,
-      pipelineId: row.pipelineId,
-      name: row.name,
-      sortOrder: row.sortOrder,
-      probability: row.probability,
-      isWon: row.isWon,
-      isLost: row.isLost,
-    };
+    const rows = await sql.query<StageRow>(
+      `SELECT id, pipeline_id AS "pipelineId", name, sort_order AS "sortOrder", probability,
+              is_won AS "isWon", is_lost AS "isLost"
+         FROM crm_pipeline_stages WHERE pipeline_id = $1 AND id = $2`,
+      [pipelineId, stageId],
+    );
+    return rows[0] ?? null;
   }
 
   async findStageInWorkspace(sql: SqlExecutor, workspaceId: string, stageId: string): Promise<StageRow | null> {
@@ -337,8 +309,8 @@ export class CrmDealRepository {
     await sql.query(
       `INSERT INTO crm_deals (
          id, workspace_id, name, contact_id, company_id, pipeline_id, stage_id,
-         amount, currency, probability, expected_close_date, owner_user_id, status
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open')`,
+         amount, currency, probability, expected_close_date, original_close_date, owner_user_id, status
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,'open')`,
       [
         row.id,
         row.workspaceId,
@@ -363,7 +335,9 @@ export class CrmDealRepository {
     patch: { stageId: string; probability: number; status: string; closedAt?: string | null; lossReason?: string | null },
   ): Promise<void> {
     await sql.query(
-      `UPDATE crm_deals SET stage_id = $3, probability = $4, status = $5, closed_at = $6, loss_reason = $7, updated_at = now()
+      `UPDATE crm_deals SET stage_id = $3, probability = $4, status = $5, closed_at = $6, loss_reason = $7,
+              stage_entered_at = CASE WHEN stage_id = $3 THEN stage_entered_at ELSE now() END,
+              updated_at = now()
         WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`,
       [workspaceId, dealId, patch.stageId, patch.probability, patch.status, patch.closedAt ?? null, patch.lossReason ?? null],
     );
@@ -499,7 +473,10 @@ export class CrmCompanyRepository {
       params,
     );
     const totalRows = await sql.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM crm_companies c ${where}`,
+      `SELECT count(*)::text AS count
+         FROM crm_companies c
+         LEFT JOIN crm_industries i ON i.id = c.industry_id
+         ${where}`,
       params,
     );
     return { items, total: Number(totalRows[0]?.count ?? 0) };

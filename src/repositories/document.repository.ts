@@ -1,8 +1,3 @@
-import { IsNull } from 'typeorm';
-
-import { orm } from '../database/orm.js';
-import { DocAssetRecord } from '../persistence/doc-asset.record.js';
-import { DocFolderRecord } from '../persistence/doc-folder.record.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import type { DocumentListQuery } from '../dtos/document.schema.js';
 import type { PageQuery } from '../http/page.js';
@@ -117,14 +112,11 @@ export class DocumentRepository {
   }
 
   async findFolder(sql: SqlExecutor, workspaceId: string, folderId: string): Promise<{ id: string } | null> {
-    // const rows = await sql.query<{ id: string }>(
-    //   `SELECT id FROM doc_folders WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`,
-    //   [folderId, workspaceId],
-    // );
-    const row = await orm().findOne(DocFolderRecord, {
-      where: { id: folderId, workspaceId, deletedAt: IsNull() },
-    });
-    return row === null ? null : { id: row.id };
+    const rows = await sql.query<{ id: string }>(
+      `SELECT id FROM doc_folders WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`,
+      [folderId, workspaceId],
+    );
+    return rows[0] ?? null;
   }
 
   async insertFolder(
@@ -424,23 +416,13 @@ export class DocumentRepository {
   }
 
   async findAsset(sql: SqlExecutor, workspaceId: string, assetId: string): Promise<AssetRow | null> {
-    // const rows = await sql.query<AssetRow>(
-    //   `SELECT id, storage_key AS "storageKey", mime, bytes, original_name AS "originalName"
-    //      FROM doc_assets
-    //     WHERE id = $1 AND workspace_id = $2`,
-    //   [assetId, workspaceId],
-    // );
-    const row = await orm().findOne(DocAssetRecord, {
-      where: { id: assetId, workspaceId },
-    });
-    if (row === null) return null;
-    return {
-      id: row.id,
-      storageKey: row.storageKey,
-      mime: row.mime,
-      bytes: row.bytes,
-      originalName: row.originalName,
-    };
+    const rows = await sql.query<AssetRow>(
+      `SELECT id, storage_key AS "storageKey", mime, bytes::float8 AS bytes, original_name AS "originalName"
+         FROM doc_assets
+        WHERE id = $1 AND workspace_id = $2`,
+      [assetId, workspaceId],
+    );
+    return rows[0] ?? null;
   }
 
   async listComments(sql: SqlExecutor, workspaceId: string, documentId: string): Promise<CommentRow[]> {

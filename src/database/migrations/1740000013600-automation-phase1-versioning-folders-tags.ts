@@ -88,6 +88,7 @@ export class AutomationPhase1VersioningFoldersTags1740000013600 implements Migra
     await q(`ALTER TABLE automation_executions ADD COLUMN IF NOT EXISTS version_id uuid REFERENCES automation_workflow_versions(id)`);
 
     // 7. Text search index on workflow name for search
+    await q(`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
     await q(`CREATE INDEX automation_workflows_name_trgm_idx ON automation_workflows USING gin (lower(name) gin_trgm_ops)`);
 
     // 8. Grant permissions

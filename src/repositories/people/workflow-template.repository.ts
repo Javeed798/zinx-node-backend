@@ -117,14 +117,13 @@ export class WorkflowTemplateRepository {
   }
 
   async count(tx: SqlExecutor, workspaceId: string, kind: string): Promise<number> {
-    // const rows = await tx.query<{ n: number }>(
-    //   `SELECT count(*)::int AS n FROM peo_workflow_templates
-    //     WHERE workspace_id = $1 AND kind = $2 AND deleted_at IS NULL`,
-    //   [workspaceId, kind],
-    // );
-    return orm().count(PeoWorkflowTemplateRecord, {
-      where: { workspaceId, kind, deletedAt: IsNull() },
-    });
+    // Through the caller's transaction: templates seeded in it must be visible.
+    const rows = await tx.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM peo_workflow_templates
+        WHERE workspace_id = $1 AND kind = $2 AND deleted_at IS NULL`,
+      [workspaceId, kind],
+    );
+    return rows[0]?.n ?? 0;
   }
 
   async find(tx: SqlExecutor, workspaceId: string, kind: string, id: string): Promise<TemplateRow | null> {
@@ -136,32 +135,8 @@ export class WorkflowTemplateRepository {
   }
 
   async tasks(tx: SqlExecutor, templateId: string): Promise<TemplateTaskRow[]> {
-    // return tx.query<TemplateTaskRow>(`${TASK_SELECT} WHERE k.template_id = $1 ORDER BY k.position`, [templateId]);
-    const rows = await orm().find(PeoWorkflowTemplateTaskRecord, {
-      where: { templateId },
-      order: { position: 'ASC' },
-    });
-    return rows.map(
-      (row) =>
-        ({
-          id: row.id,
-          templateId: row.templateId,
-          position: row.position,
-          name: row.name,
-          description: row.description,
-          taskType: row.taskType,
-          isRequired: row.isRequired,
-          assigneeRole: row.assigneeRole,
-          dueAnchor: row.dueAnchor,
-          dueOffsetDays: row.dueOffsetDays,
-          requiresReview: row.requiresReview,
-          dependsOnPosition: row.dependsOnPosition,
-          estimatedMinutes: row.estimatedMinutes,
-          instructions: row.instructions,
-          externalUrl: row.externalUrl,
-          formFields: row.formFields,
-        }) as TemplateTaskRow,
-    );
+    // Through the caller's transaction: a process started right after seeding must see the tasks.
+    return tx.query<TemplateTaskRow>(`${TASK_SELECT} WHERE k.template_id = $1 ORDER BY k.position`, [templateId]);
   }
 
   async nameTaken(tx: SqlExecutor, workspaceId: string, kind: string, name: string, exceptId?: string): Promise<boolean> {

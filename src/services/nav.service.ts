@@ -9,6 +9,9 @@ import type { PermissionService } from '../rbac/permission-service.js';
 import type { NavNodeRepository } from '../repositories/nav-node.repository.js';
 import type { Actor } from '../types/actor.js';
 import type { NavNodeType } from '../types/nav.js';
+import type { EntitlementService } from '../billing/entitlement.service.js';
+import { UNGATED_SIDEBAR_SLUGS, productKeyForSidebar } from '../catalog/product-modules.js';
+import { featureForNavSlug, lockedFeature } from '../billing/plan-features.js';
 
 export interface NavTreeItem {
   readonly node: NavNode;
@@ -27,6 +30,7 @@ export class NavService {
     private readonly navNodes: NavNodeRepository,
     private readonly permissions: PermissionService,
     private readonly roleSeeder: RoleSeeder,
+    private readonly entitlements: EntitlementService | null = null,
   ) {}
 
   async listTree(_actor: Actor, includeDeleted = false): Promise<NavTreeItem[]> {
@@ -172,7 +176,26 @@ export class NavService {
     const levelOf = (node: NavNode): number =>
       elevated ? AccessLevel.ALL : levels[node.slug] ?? 0;
 
-    return this.buildVisible(this.buildTree(nodes), levelOf);
+    const visible = this.buildVisible(this.buildTree(nodes), levelOf);
+    if (!this.entitlements || !actor.organizationId || actor.isSuper) return visible;
+    const snap = await this.entitlements.snapshot(actor.organizationId, actor);
+    const licensed = new Set(snap.products);
+    const keep = (item: VisibleNavItem): VisibleNavItem | null => {
+      const children = item.children.map(keep).filter((child): child is VisibleNavItem => child !== null);
+      if (item.node.type === 'sidebar') {
+        if (!UNGATED_SIDEBAR_SLUGS.has(item.node.slug)) {
+          const key = productKeyForSidebar(item.node.slug);
+          if (!snap.access) return null;
+          if (key && !licensed.has(key)) return null;
+        }
+      }
+      if (lockedFeature(snap.planId, featureForNavSlug(item.node.slug))) return null;
+      if ((item.node.type === 'subsidebar' || item.node.type === 'sidebar') && item.children.length > 0 && children.length === 0) {
+        return null;
+      }
+      return { ...item, children };
+    };
+    return visible.map(keep).filter((item): item is VisibleNavItem => item !== null);
   }
 
   private buildTree(nodes: NavNode[]): NavTreeItem[] {

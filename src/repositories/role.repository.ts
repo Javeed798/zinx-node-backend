@@ -115,6 +115,7 @@ export class RoleRepository extends BaseRepository<Role, string, RoleRecord> {
     const rows = await this.manager(executor)
       .createQueryBuilder(UserRoleRecord, 'ur')
       .innerJoin(RoleRecord, 'r', 'r.id = ur.role_id')
+      .innerJoin('core_users', 'u', 'u.id = ur.user_id AND u.deleted_at IS NULL')
       .select('ur.user_id', 'userId')
       .distinct(true)
       .where('r.slug IN (:...slugs)', { slugs })

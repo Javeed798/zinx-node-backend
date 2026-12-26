@@ -78,6 +78,19 @@ export class RedisClient implements HealthProbe {
     }
   }
 
+  /** Atomically reads and deletes a key, so single-use values cannot be redeemed twice. Null when absent or Redis is down. */
+  async take(key: string): Promise<string | null> {
+    try {
+      return await this.client.getdel(key);
+    } catch (error) {
+      this.logger.warn(
+        { err: error instanceof Error ? error.message : String(error), key },
+        'redis getdel failed',
+      );
+      return null;
+    }
+  }
+
   /** Increment a counter and set TTL on first increment. Returns the new value, or 0 if Redis is down. */
   async incr(key: string, ttlSeconds: number): Promise<number> {
     try {

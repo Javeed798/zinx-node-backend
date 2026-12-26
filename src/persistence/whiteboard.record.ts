@@ -11,4 +11,10 @@ export class WhiteboardRecord {
   @Column({ type: 'text' })
   slug!: string;
 
+  @Column({ type: 'uuid', name: 'project_id', nullable: true })
+  projectId!: string | null;
+
+  @Column({ type: 'jsonb' })
+  document!: Record<string, unknown>;
+
 }

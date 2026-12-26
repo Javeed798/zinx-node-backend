@@ -14,9 +14,9 @@ export class Invitation extends BaseAggregateRoot<string> {
     private readonly _roleId: string,
     private readonly _invitedBy: string,
     private _createdUserId: string | null,
-    private readonly _tokenHash: string,
+    private _tokenHash: string,
     private readonly _passwordHash: string,
-    private readonly _expiresAt: Date,
+    private _expiresAt: Date,
     private _acceptedAt: Date | null,
     private _revokedAt: Date | null,
     private readonly _workspaceIds: string[],
@@ -180,6 +180,17 @@ export class Invitation extends BaseAggregateRoot<string> {
       eventType: 'core.invitation.accepted',
       occurredAt: now,
     });
+  }
+
+  reissue(input: { tokenHash: string; ttlSeconds: number }, clock: Clock): void {
+    if (!this.isPending) {
+      throw new DomainError('INVITATION_CLOSED', 'This invitation is no longer open');
+    }
+
+    const now = clock.now();
+    this._tokenHash = input.tokenHash;
+    this._expiresAt = new Date(now.getTime() + input.ttlSeconds * 1000);
+    this.touch(now);
   }
 
   revoke(clock: Clock): void {

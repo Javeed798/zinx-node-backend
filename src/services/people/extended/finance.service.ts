@@ -534,6 +534,9 @@ export class ExpenseService {
       if (!scope.isHr && scope.selfEmployeeId !== existing.employeeId) {
         throw new AuthorizationError('PEOPLE_FORBIDDEN', 'Cannot edit expense');
       }
+      if (existing.status !== 'draft' && existing.status !== 'rejected') {
+        throw new ConflictError('INVALID_STATUS', `A ${existing.status} expense can no longer be edited`);
+      }
       await this.repo.update(tx, workspaceId, id, body);
     });
     return this.get(actor, workspaceId, id);
@@ -570,6 +573,9 @@ export class ExpenseService {
       if (employee === null) throw new NotFoundError('Employee', row.employeeId);
       if (!scope.isHr && !(scope.isManager && employee.managerId === scope.selfEmployeeId)) {
         throw new AuthorizationError('PEOPLE_FORBIDDEN', 'Only HR or manager can decide');
+      }
+      if (row.employeeId === scope.selfEmployeeId && !actor.isOrgAdmin) {
+        throw new AuthorizationError('PEOPLE_SELF_APPROVAL', 'Someone else has to decide on your own expense');
       }
       if (row.status !== 'submitted') throw new ConflictError('INVALID_STATUS', 'Expense is not submitted');
       await this.repo.update(tx, workspaceId, id, {

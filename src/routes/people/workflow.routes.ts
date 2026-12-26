@@ -38,6 +38,9 @@ export class WorkflowRoutes {
     const read = this.permit.require(slug, AccessLevel.READ).handler;
     const update = this.permit.require(slug, AccessLevel.UPDATE).handler;
     const remove = this.permit.require(slug, AccessLevel.DELETE).handler;
+    // Employees hold `people.my-<kind>` (self-service) rather than the HR module; the service limits them to
+    // their own process and the tasks assigned to them.
+    const self = this.permit.requireAny([slug, `people.my-${kind}`], AccessLevel.READ).handler;
     const base = `/${kind}`;
     const r = this.router;
 
@@ -51,11 +54,11 @@ export class WorkflowRoutes {
 
     // Processes
     r.get(`${base}/stats`, read, this.workflows.stats(kind));
-    r.get(`${base}/mine`, read, this.workflows.mine(kind));
+    r.get(`${base}/mine`, self, this.workflows.mine(kind));
     r.get(`${base}/processes/export`, update, this.workflows.exportCsv(kind));
     r.get(`${base}/processes`, read, this.workflows.list(kind));
     r.post(`${base}/processes`, update, this.workflows.start(kind));
-    r.get(`${base}/processes/:processId`, read, this.workflows.detail(kind));
+    r.get(`${base}/processes/:processId`, self, this.workflows.detail(kind));
     r.patch(`${base}/processes/:processId`, update, this.workflows.update(kind));
     r.delete(`${base}/processes/:processId`, remove, this.workflows.remove(kind));
     r.post(`${base}/processes/:processId/complete`, update, this.workflows.complete(kind));
@@ -63,11 +66,11 @@ export class WorkflowRoutes {
     r.post(`${base}/processes/:processId/remind`, update, this.workflows.remind(kind));
 
     // Tasks: the assignee acts (READ + ownership check in the service), HR reviews
-    r.get(`${base}/tasks/:taskId`, read, this.tasks.get(kind));
-    r.post(`${base}/tasks/:taskId/start`, read, this.tasks.start(kind));
-    r.post(`${base}/tasks/:taskId/submit`, read, this.tasks.submit(kind));
-    r.post(`${base}/tasks/:taskId/comments`, read, this.tasks.comment(kind));
-    r.post(`${base}/tasks/:taskId/files`, read, this.files.single, this.tasks.upload(kind));
+    r.get(`${base}/tasks/:taskId`, self, this.tasks.get(kind));
+    r.post(`${base}/tasks/:taskId/start`, self, this.tasks.start(kind));
+    r.post(`${base}/tasks/:taskId/submit`, self, this.tasks.submit(kind));
+    r.post(`${base}/tasks/:taskId/comments`, self, this.tasks.comment(kind));
+    r.post(`${base}/tasks/:taskId/files`, self, this.files.single, this.tasks.upload(kind));
     r.post(`${base}/tasks/:taskId/review`, update, this.tasks.review(kind));
     r.post(`${base}/tasks/:taskId/skip`, update, this.tasks.skip(kind));
     r.post(`${base}/tasks/:taskId/reassign`, update, this.tasks.reassign(kind));

@@ -45,6 +45,8 @@ export class EmployeeRoutes {
     this.router.post('/employees/import', write, controller.importMembers);
     this.router.post('/employees', write, controller.create);
     this.router.get('/employees/:employeeId', read, controller.get);
+    this.router.get('/employees/:employeeId/overview', read, controller.overview);
+    this.router.get('/employees/:employeeId/timeline', read, controller.timeline);
     this.router.patch('/employees/:employeeId', update, controller.update);
     this.router.delete('/employees/:employeeId', remove, controller.remove);
   }

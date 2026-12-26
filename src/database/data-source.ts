@@ -51,8 +51,78 @@ import { AutomationFormsDataTables1740000013400 } from './migrations/17400000134
 import { AutomationEventSubscriptions1740000013500 } from './migrations/1740000013500-automation-event-subscriptions.js';
 import { AutomationPhase1VersioningFoldersTags1740000013600 } from './migrations/1740000013600-automation-phase1-versioning-folders-tags.js';
 import { PeoplePoliciesLearning1740000013700 } from './migrations/1740000013700-people-policies-learning.js';
+import { RecruitingPlatform1740000013800 } from './migrations/1740000013800-recruiting-platform.js';
+import { RecruitingCandidateTokens1740000013900 } from './migrations/1740000013900-recruiting-candidate-tokens.js';
+import { RecruitingRoomSettings1740000019000 } from './migrations/1740000019000-recruiting-room-settings.js';
+import { UserPins1740000019100 } from './migrations/1740000019100-user-pins.js';
+import { RecruitingReliability1740000019200 } from './migrations/1740000019200-recruiting-reliability.js';
+import { RecruitingWebhooks1740000019300 } from './migrations/1740000019300-recruiting-webhooks.js';
+import { RecruitingPrivacy1740000019400 } from './migrations/1740000019400-recruiting-privacy.js';
+import { PlatformIdempotency1740000019500 } from './migrations/1740000019500-platform-idempotency.js';
+import { RecruitingWithdrawnBy1740000019600 } from './migrations/1740000019600-recruiting-withdrawn-by.js';
+import { SupplyLookupIndexes1740000019700 } from './migrations/1740000019700-supply-lookup-indexes.js';
+import { SupplySearchTrigram1740000019800 } from './migrations/1740000019800-supply-search-trigram.js';
+import { FinanceLedger1740000020000 } from './migrations/1740000020000-finance-ledger.js';
+import { SupplyPlanningSourcingLogistics1740000020100 } from './migrations/1740000020100-supply-planning-sourcing-logistics.js';
+import { CrmSalesHub1740000020200 } from './migrations/1740000020200-crm-sales-hub.js';
+import { Manufacturing1740000020400 } from './migrations/1740000020400-manufacturing.js';
+import { CrmSalesInsights1740000020500 } from './migrations/1740000020500-crm-sales-insights.js';
+import { Sales1740000020600 } from './migrations/1740000020600-sales.js';
+import { ManufacturingOpsInventoryControl1740000020800 } from './migrations/1740000020800-manufacturing-ops-inventory-control.js';
+import { FinanceCloseBanking1740000021200 } from './migrations/1740000021200-finance-close-banking.js';
+import { FinanceGlobal1740000021300 } from './migrations/1740000021300-finance-global.js';
+import { PeopleLifecycleLinks1740000021100 } from './migrations/1740000021100-people-lifecycle-links.js';
+import { Payables1740000021000 } from './migrations/1740000021000-payables.js';
+import { SupplierQuality1740000021550 } from './migrations/1740000021550-supplier-quality.js';
+import { Service1740000021600 } from './migrations/1740000021600-service.js';
+import { SalesCreditPricingReturns1740000021700 } from './migrations/1740000021700-sales-credit-pricing-returns.js';
+import { Insights1740000021800 } from './migrations/1740000021800-insights.js';
+import { ProjectAccounting1740000021900 } from './migrations/1740000021900-project-accounting.js';
+import { ServiceEscalationTime1740000022000 } from './migrations/1740000022000-service-escalation-time.js';
+import { DealDeskRecurringCommissions1740000022100 } from './migrations/1740000022100-deal-desk-recurring-commissions.js';
+import { PeopleHrSuite1740000022500 } from './migrations/1740000022500-people-hr-suite.js';
+import { FinancePlanning1740000022600 } from './migrations/1740000022600-finance-planning.js';
+import { AutomationPlatform1740000022700 } from './migrations/1740000022700-automation-platform.js';
+import { AutomationCronSchedules1740000022900 } from './migrations/1740000022900-automation-cron-schedules.js';
+import { SalesOrderManagement1740000022800 } from './migrations/1740000022800-sales-order-management.js';
+import { SalesOutbound1740000023000 } from './migrations/1740000023000-sales-outbound.js';
+import { RecruitingHiringOps1740000023150 } from './migrations/1740000023150-recruiting-hiring-ops.js';
+import { WarehouseTasks1740000023200 } from './migrations/1740000023200-warehouse-tasks.js';
+import { CrossDocking1740000023300 } from './migrations/1740000023300-cross-docking.js';
+import { AuthMfaSso1740000024000 } from './migrations/1740000024000-auth-mfa-sso.js';
+import { SsoSecrets1740000024100 } from './migrations/1740000024100-sso-secrets.js';
+import { RevenueRecognition1740000024200 } from './migrations/1740000024200-revenue-recognition.js';
+import { MultiOrganizationDev1740000024300 } from './migrations/1740000024300-multi-organization-dev.js';
+import { PaymentLinks1740000024400 } from './migrations/1740000024400-payment-links.js';
+import { CustomerPortal1740000024500 } from './migrations/1740000024500-customer-portal.js';
+import { FieldService1740000024600 } from './migrations/1740000024600-field-service.js';
+import { Appointments1740000024700 } from './migrations/1740000024700-appointments.js';
+import { SuiteExpansion1740000024800 } from './migrations/1740000024800-suite-expansion.js';
+import { SaasBilling1740000024900 } from './migrations/1740000024900-saas-billing.js';
+import { SuiteWave31740000025000 } from './migrations/1740000025000-suite-wave3.js';
+import { SuiteWave41740000025100 } from './migrations/1740000025100-suite-wave4.js';
+import { PlatformLogs1740000025200 } from './migrations/1740000025200-platform-logs.js';
+import { DropRetiredSuiteModules1740000025300 } from './migrations/1740000025300-drop-retired-suite-modules.js';
+import { WorkCapabilities1740000025400 } from './migrations/1740000025400-work-capabilities.js';
+import { WorkPlanning1740000025500 } from './migrations/1740000025500-work-planning.js';
+import { SalesDesk1740000025600 } from './migrations/1740000025600-sales-desk.js';
+import { WorkFlow1740000025600 } from './migrations/1740000025600-work-flow.js';
+import { AutomationOps1740000025700 } from './migrations/1740000025700-automation-ops.js';
+import { RecruitingCalendarSync1740000019700 } from './migrations/1740000019700-recruiting-calendar-sync.js';
+import { RecruitingMessaging1740000019910 } from './migrations/1740000019910-recruiting-messaging.js';
+import { RecruitingRoomFiles1740000019920 } from './migrations/1740000019920-recruiting-room-files.js';
+import { PlatformSeedRuns1740000019930 } from './migrations/1740000019930-platform-seed-runs.js';
+import { RecruitingAnalyticsIndexes1740000019935 } from './migrations/1740000019935-recruiting-analytics-indexes.js';
+import { RecruitingProctoring1740000019940 } from './migrations/1740000019940-recruiting-proctoring.js';
+import { RecruitingProctoringPlus1740000019950 } from './migrations/1740000019950-recruiting-proctoring-plus.js';
+import { RecruitingPrograms1740000019960 } from './migrations/1740000019960-recruiting-programs.js';
 import { WorkspaceProducts1740000013100 } from './migrations/1740000013100-workspace-products.js';
 import { AutomationTriggers1740000013000 } from './migrations/1740000013000-automation-triggers.js';
+import { CoreApprovalsSupplyFoundation1740000013900 } from './migrations/1740000013900-core-approvals-supply-foundation.js';
+import { SupplyInventory1740000014000 } from './migrations/1740000014000-supply-inventory.js';
+import { SupplyProcurement1740000014100 } from './migrations/1740000014100-supply-procurement.js';
+import { SupplyAssets1740000014200 } from './migrations/1740000014200-supply-assets.js';
+import { SupplyFinance1740000014300 } from './migrations/1740000014300-supply-finance.js';
 
 export function createDataSource(url: string): DataSource {
   return new DataSource({
@@ -111,6 +181,76 @@ export function createDataSource(url: string): DataSource {
       AutomationEventSubscriptions1740000013500,
       AutomationPhase1VersioningFoldersTags1740000013600,
       PeoplePoliciesLearning1740000013700,
+      RecruitingPlatform1740000013800,
+      RecruitingCandidateTokens1740000013900,
+      RecruitingRoomSettings1740000019000,
+      UserPins1740000019100,
+      RecruitingReliability1740000019200,
+      RecruitingWebhooks1740000019300,
+      RecruitingPrivacy1740000019400,
+      PlatformIdempotency1740000019500,
+      RecruitingWithdrawnBy1740000019600,
+      RecruitingCalendarSync1740000019700,
+      RecruitingMessaging1740000019910,
+      RecruitingRoomFiles1740000019920,
+      PlatformSeedRuns1740000019930,
+      RecruitingAnalyticsIndexes1740000019935,
+      RecruitingProctoring1740000019940,
+      RecruitingProctoringPlus1740000019950,
+      RecruitingPrograms1740000019960,
+      CoreApprovalsSupplyFoundation1740000013900,
+      SupplyInventory1740000014000,
+      SupplyProcurement1740000014100,
+      SupplyAssets1740000014200,
+      SupplyFinance1740000014300,
+      SupplyLookupIndexes1740000019700,
+      SupplySearchTrigram1740000019800,
+      FinanceLedger1740000020000,
+      SupplyPlanningSourcingLogistics1740000020100,
+      CrmSalesHub1740000020200,
+      Manufacturing1740000020400,
+      CrmSalesInsights1740000020500,
+      Sales1740000020600,
+      ManufacturingOpsInventoryControl1740000020800,
+      Payables1740000021000,
+      PeopleLifecycleLinks1740000021100,
+      FinanceCloseBanking1740000021200,
+      FinanceGlobal1740000021300,
+      SupplierQuality1740000021550,
+      Service1740000021600,
+      SalesCreditPricingReturns1740000021700,
+      Insights1740000021800,
+      ProjectAccounting1740000021900,
+      ServiceEscalationTime1740000022000,
+      DealDeskRecurringCommissions1740000022100,
+      PeopleHrSuite1740000022500,
+      FinancePlanning1740000022600,
+      AutomationPlatform1740000022700,
+      SalesOrderManagement1740000022800,
+      AutomationCronSchedules1740000022900,
+      SalesOutbound1740000023000,
+      RecruitingHiringOps1740000023150,
+      WarehouseTasks1740000023200,
+      CrossDocking1740000023300,
+      AuthMfaSso1740000024000,
+      SsoSecrets1740000024100,
+      RevenueRecognition1740000024200,
+      MultiOrganizationDev1740000024300,
+      PaymentLinks1740000024400,
+      CustomerPortal1740000024500,
+      FieldService1740000024600,
+      Appointments1740000024700,
+      SuiteExpansion1740000024800,
+      SaasBilling1740000024900,
+      SuiteWave31740000025000,
+      SuiteWave41740000025100,
+      PlatformLogs1740000025200,
+      DropRetiredSuiteModules1740000025300,
+      WorkCapabilities1740000025400,
+      WorkPlanning1740000025500,
+      SalesDesk1740000025600,
+      WorkFlow1740000025600,
+      AutomationOps1740000025700,
       // PEOPLE-MIGRATIONS (append new People migrations above this line, in timestamp order)
     ],
     migrationsTableName: 'typeorm_migrations',

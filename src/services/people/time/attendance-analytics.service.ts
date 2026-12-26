@@ -240,8 +240,9 @@ export class AttendanceAnalyticsService {
     holidays: ReadonlySet<string>,
     today: string,
   ) {
-    const expectedDays = this.expectedDays(from, to, row.joinDate, settings, holidays, today);
-    const absentDays = Math.max(0, expectedDays - row.presentDays);
+    const until = row.leaveDate !== null && row.leaveDate < to ? row.leaveDate : to;
+    const expectedDays = this.expectedDays(from, until, row.joinDate, settings, holidays, today);
+    const absentDays = Math.max(0, expectedDays - row.presentDays - (row.leaveDays ?? 0));
     return {
       ...row,
       expectedDays,

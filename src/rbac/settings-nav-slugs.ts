@@ -25,6 +25,7 @@ export const SETTINGS_PAGE_NAV_SLUG: Record<string, string> = {
   'two-factor': 'settings.two-factor',
   sessions: 'settings.sessions',
   audit: 'settings.audit',
+  'server-logs': 'settings.server-logs',
   plan: 'settings.plan',
   invoices: 'settings.invoices',
   payments: 'settings.payments',

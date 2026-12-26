@@ -24,12 +24,16 @@ export class ProjectRoutes {
     this.router.post('/notifications/:id/read', controller.markRead);
     this.router.post('/projects/invitations/:id/accept', controller.accept);
     this.router.post('/projects/invitations/:id/decline', controller.decline);
+    this.router.get('/workspaces/:workspaceId/pins', controller.pins);
+    this.router.put('/workspaces/:workspaceId/pins', controller.replacePins);
 
     const read = permit.require('work.projects', AccessLevel.READ).handler;
     const write = permit.require('work.projects', AccessLevel.WRITE).handler;
     const update = permit.require('work.projects', AccessLevel.UPDATE).handler;
     const remove = permit.require('work.projects', AccessLevel.DELETE).handler;
 
+    this.router.get('/workspaces/:workspaceId/overview', read, controller.overview);
+    this.router.get('/workspaces/:workspaceId/search', read, controller.search);
     this.router.get('/workspaces/:workspaceId/board', read, controller.board);
     this.router.get('/workspaces/:workspaceId/invitations', read, controller.workspaceInvitations);
     this.router.get('/workspaces/:workspaceId/projects', read, controller.list);
@@ -47,6 +51,7 @@ export class ProjectRoutes {
       read,
       controller.members,
     );
+    this.router.get('/workspaces/:workspaceId/projects/:projectId/teams', read, controller.teams);
     this.router.get(
       '/workspaces/:workspaceId/projects/:projectId/candidates',
       read,

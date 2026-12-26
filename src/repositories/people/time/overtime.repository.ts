@@ -63,13 +63,15 @@ const SELECT = `
     JOIN peo_employees e ON e.id = o.employee_id
     LEFT JOIN cfg_options d ON d.id = e.department_id`;
 
+export type OvertimeStats = { pendingCount: number; pendingMinutes: number; approvedMinutes: number };
+
 export class OvertimeRepository {
   async list(
     sql: SqlExecutor,
     workspaceId: string,
     filter: { ids: readonly string[] | null; status?: string; employeeId?: string; from?: string; to?: string },
     page: PageQuery,
-  ): Promise<{ items: OvertimeRequestRow[]; total: number }> {
+  ): Promise<{ items: OvertimeRequestRow[]; total: number; stats: OvertimeStats }> {
     const where = `
       WHERE o.workspace_id = $1
         AND ($2::uuid[] IS NULL OR o.employee_id = ANY($2::uuid[]))
@@ -91,11 +93,19 @@ export class OvertimeRepository {
         LIMIT ${page.pageSize} OFFSET ${page.offset}`,
       params,
     );
-    const total = await sql.query<{ total: number }>(
-      `SELECT count(*)::int AS total FROM peo_overtime_requests o ${where}`,
+    const [t] = await sql.query<{ total: number } & OvertimeStats>(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE o.status = 'pending')::int AS "pendingCount",
+              coalesce(sum(o.minutes) FILTER (WHERE o.status = 'pending'), 0)::int AS "pendingMinutes",
+              coalesce(sum(coalesce(o.approved_minutes, o.minutes)) FILTER (WHERE o.status = 'approved'), 0)::int AS "approvedMinutes"
+         FROM peo_overtime_requests o ${where}`,
       params,
     );
-    return { items, total: total[0]?.total ?? 0 };
+    return {
+      items,
+      total: t?.total ?? 0,
+      stats: { pendingCount: t?.pendingCount ?? 0, pendingMinutes: t?.pendingMinutes ?? 0, approvedMinutes: t?.approvedMinutes ?? 0 },
+    };
   }
 
   async find(sql: SqlExecutor, workspaceId: string, id: string): Promise<OvertimeRequestRow | null> {

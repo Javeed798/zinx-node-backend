@@ -1,8 +1,4 @@
-import { IsNull } from 'typeorm';
-
-import { orm } from '../database/orm.js';
 import type { PageQuery } from '../http/page.js';
-import { CfgOptionRecord } from '../persistence/cfg-option.record.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import type { OptionKind } from '../catalog/option-catalog.js';
 import type { OptionLifecycleStatus } from '../catalog/option-lifecycle.js';
@@ -32,21 +28,6 @@ const COLUMNS = `
   is_locked AS "isLocked",
   lifecycle_status AS "lifecycleStatus"
 `;
-
-function toOptionRow(row: CfgOptionRecord): OptionRow {
-  return {
-    id: row.id,
-    organizationId: row.organizationId,
-    kind: row.kind,
-    name: row.name,
-    code: row.code,
-    color: row.color,
-    symbol: row.symbol,
-    position: row.position,
-    isLocked: row.isLocked,
-    lifecycleStatus: row.lifecycleStatus,
-  } as OptionRow;
-}
 
 export type OptionListFilters = {
   lifecycleStatus?: OptionLifecycleStatus;
@@ -113,17 +94,14 @@ export class OptionRepository {
   }
 
   async findById(sql: SqlExecutor, id: string): Promise<OptionRow | null> {
-    // const rows = await sql.query<OptionRow>(
-    //   `SELECT ${COLUMNS}
-    //      FROM cfg_options
-    //     WHERE id = $1
-    //       AND deleted_at IS NULL`,
-    //   [id],
-    // );
-    const row = await orm().findOne(CfgOptionRecord, {
-      where: { id, deletedAt: IsNull() },
-    });
-    return row === null ? null : toOptionRow(row);
+    const rows = await sql.query<OptionRow>(
+      `SELECT ${COLUMNS}
+         FROM cfg_options
+        WHERE id = $1
+          AND deleted_at IS NULL`,
+      [id],
+    );
+    return rows[0] ?? null;
   }
 
   async findSystemByCode(
@@ -131,19 +109,16 @@ export class OptionRepository {
     kind: OptionKind,
     code: string,
   ): Promise<OptionRow | null> {
-    // const rows = await sql.query<OptionRow>(
-    //   `SELECT ${COLUMNS}
-    //      FROM cfg_options
-    //     WHERE organization_id IS NULL
-    //       AND kind = $1
-    //       AND code = $2
-    //       AND deleted_at IS NULL`,
-    //   [kind, code],
-    // );
-    const row = await orm().findOne(CfgOptionRecord, {
-      where: { organizationId: IsNull(), kind, code, deletedAt: IsNull() },
-    });
-    return row === null ? null : toOptionRow(row);
+    const rows = await sql.query<OptionRow>(
+      `SELECT ${COLUMNS}
+         FROM cfg_options
+        WHERE organization_id IS NULL
+          AND kind = $1
+          AND code = $2
+          AND deleted_at IS NULL`,
+      [kind, code],
+    );
+    return rows[0] ?? null;
   }
 
   async codeTaken(
@@ -152,18 +127,16 @@ export class OptionRepository {
     kind: OptionKind,
     code: string,
   ): Promise<boolean> {
-    // const rows = await sql.query<{ ok: boolean }>(
-    //   `SELECT true AS ok
-    //      FROM cfg_options
-    //     WHERE organization_id = $1
-    //       AND kind = $2
-    //       AND code = $3
-    //       AND deleted_at IS NULL`,
-    //   [organizationId, kind, code],
-    // );
-    return orm().exists(CfgOptionRecord, {
-      where: { organizationId, kind, code, deletedAt: IsNull() },
-    });
+    const rows = await sql.query<{ ok: boolean }>(
+      `SELECT true AS ok
+         FROM cfg_options
+        WHERE organization_id = $1
+          AND kind = $2
+          AND code = $3
+          AND deleted_at IS NULL`,
+      [organizationId, kind, code],
+    );
+    return rows.length > 0;
   }
 
   async insert(

@@ -1,0 +1,95 @@
+# Prometheus alerting rules for zinx-api (load with `rule_files:`).
+# Queue gauges are cluster-wide and reported by every instance: aggregate with max(), not sum().
+groups:
+  - name: zinx-api.http
+    rules:
+      - alert: ZinxHighErrorRate
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{status="5xx"}[5m]))
+            / clamp_min(sum(rate(http_server_request_duration_seconds_count[5m])), 1) > 0.02
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "More than 2% of API requests are failing with 5xx"
+      - alert: ZinxSlowRoutes
+        expr: |
+          histogram_quantile(0.99, sum by (le, route) (rate(http_server_request_duration_seconds_bucket{route!="unmatched"}[10m]))) > 2.5
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "p99 latency above 2.5 s on {{ $labels.route }}"
+      - alert: ZinxInstanceNotReady
+        expr: process_ready == 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} has been out of rotation for 5 minutes"
+      - alert: ZinxEventLoopLag
+        expr: nodejs_eventloop_lag_p99_seconds > 0.25
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Event loop p99 lag above 250 ms on {{ $labels.instance }} (CPU-bound work on the request path?)"
+
+  - name: zinx-api.dependencies
+    rules:
+      - alert: ZinxDbPoolSaturated
+        expr: max by (instance) (db_pool_connections{state="waiting"}) > 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Requests are queueing for Postgres connections on {{ $labels.instance }}"
+      - alert: ZinxRateLimitDegraded
+        expr: max(rate_limit_degraded) == 1
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Redis unreachable: rate limits are per instance (looser across the cluster)"
+
+  - name: zinx-api.recruiting
+    rules:
+      - alert: RecruitMailBacklog
+        expr: max(recruit_mail_outbox_oldest_due_seconds) > 600
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Candidate emails are delayed by more than 10 minutes"
+      - alert: RecruitMailFailures
+        expr: max(recruit_mail_outbox{state="failed24h"}) > 20
+        labels: { severity: ticket }
+        annotations:
+          summary: "More than 20 emails failed permanently in 24 h (SMTP credentials or reputation?)"
+      - alert: RecruitWebhookFailures
+        expr: max(recruit_webhook_deliveries{state="failed24h"}) > 50 or max(recruit_webhook_deliveries{state="disabled"}) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "Webhook deliveries are failing or an endpoint was auto-disabled"
+      - alert: RecruitJobFailing
+        expr: increase(recruit_job_failures[30m]) > 3
+        labels: { severity: ticket }
+        annotations:
+          summary: "Background job {{ $labels.job }} failed repeatedly in 30 minutes"
+      - alert: RecruitAbuseSpike
+        expr: sum by (policy) (rate(rate_limit_refusals_total[5m])) > 5
+        for: 10m
+        labels: { severity: info }
+        annotations:
+          summary: "Sustained refusals on {{ $labels.policy }} (scraping or credential stuffing?)"
+      - alert: RecruitCalendarSyncDegraded
+        expr: max(recruit_calendar_connections{state="failing"}) > 5 or max(recruit_calendar_connections{state="reauth_required"}) > 20
+        for: 30m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Calendar connections are failing or need reconnecting (provider outage or a rotated OAuth client secret?)"
+      - alert: RecruitTextDeliveryFailing
+        expr: max(recruit_text_outbox{state="failed24h"}) + max(recruit_text_outbox{state="undelivered24h"}) > 20 and (max(recruit_text_outbox{state="failed24h"}) + max(recruit_text_outbox{state="undelivered24h"})) > 0.2 * (max(recruit_text_outbox{state="delivered24h"}) + 1)
+        for: 30m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Candidate texts failing: over 20 in 24h, more than one per five delivered (Twilio credentials, sender registration or carrier filtering?)"
+      - alert: RecruitTextOutboxBacklog
+        expr: max(recruit_text_outbox{state="pending"}) > 200
+        for: 15m
+        labels: { severity: page }
+        annotations:
+          summary: "Due text messages are not being sent (text-outbox job stalled or provider down)"

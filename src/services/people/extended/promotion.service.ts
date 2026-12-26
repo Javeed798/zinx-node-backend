@@ -12,6 +12,7 @@ import { PromotionRepository } from '../../../repositories/people/extended/promo
 import type { Actor } from '../../../types/actor.js';
 import type { PeopleAccess } from '../people-access.js';
 import type { PeopleNotifier } from '../people-notifier.js';
+import type { EmploymentChanges } from './employment-changes.js';
 import { ExtendedAccess } from './extended-access.js';
 
 export const PROMOTIONS_SLUG = 'people.promotions';
@@ -24,6 +25,7 @@ export class PromotionService {
     private readonly sql: UnitOfWork,
     access: PeopleAccess,
     private readonly notifier: PeopleNotifier,
+    private readonly changes: EmploymentChanges | null = null,
   ) {
     this.access = new ExtendedAccess(access);
   }
@@ -144,6 +146,7 @@ export class PromotionService {
       if (!(await this.repo.setStatus(tx, id, from, to, review ? actor.userId : null, note))) {
         throw new ConflictError('INVALID_STATUS', 'This promotion cannot move to that status');
       }
+      if (to === 'approved' && this.changes) await this.changes.applyDue(tx, { kind: 'promotion', id });
       return this.repo.find(tx, workspaceId, id);
     });
   }

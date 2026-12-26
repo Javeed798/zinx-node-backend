@@ -59,3 +59,22 @@ export type CreateProjectBody = z.infer<typeof createProjectBodySchema>;
 export type UpdateProjectBody = z.infer<typeof updateProjectBodySchema>;
 export type InviteProjectMembersBody = z.infer<typeof inviteProjectMembersBodySchema>;
 export type RespondInvitationBody = z.infer<typeof respondInvitationBodySchema>;
+
+export const replacePinsBodySchema = z.object({
+  pins: z
+    .array(
+      z.object({
+        href: z
+          .string()
+          .trim()
+          .min(1)
+          .max(400)
+          .regex(/^\/org\/[^\s]+$/, 'Pins must point inside the app'),
+        label: z.string().trim().min(1).max(120),
+        hint: z.string().trim().max(120).nullable().optional(),
+      }),
+    )
+    .max(10),
+});
+
+export type ReplacePinsBody = z.infer<typeof replacePinsBodySchema>;

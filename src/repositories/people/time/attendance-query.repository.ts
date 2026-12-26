@@ -61,6 +61,9 @@ export type EmployeeAggregate = {
   overtimeSeconds: number;
   lateDays: number;
   punctualDays: number;
+  /** Approved full-day leave already taken in the range (not an absence). */
+  leaveDays: number;
+  leaveDate: string | null;
 };
 
 export type DayAggregate = { workDate: string; present: number; workedSeconds: number };
@@ -270,8 +273,10 @@ export class AttendanceQueryRepository {
               e.department_id AS "departmentId",
               d.name AS "departmentName",
               to_char(e.join_date, 'YYYY-MM-DD') AS "joinDate",
+              to_char(e.leave_date, 'YYYY-MM-DD') AS "leaveDate",
               e.status,
               (count(r.id) FILTER (WHERE r.status = 'present'))::int AS "presentDays",
+              (count(r.id) FILTER (WHERE r.status = 'leave' AND r.work_date <= current_date))::int AS "leaveDays",
               coalesce(sum(r.total_worked_seconds), 0)::int AS "workedSeconds",
               coalesce(sum(r.break_seconds), 0)::int AS "breakSeconds",
               coalesce(sum(r.overtime_seconds), 0)::int AS "overtimeSeconds",

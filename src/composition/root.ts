@@ -1,3 +1,5 @@
+import { Router } from 'express';
+
 import { App } from '../app.js';
 import { RedisClient } from '../cache/redis-client.js';
 import { NavSeeder } from '../catalog/nav-seeder.js';
@@ -5,6 +7,8 @@ import { OptionSeeder } from '../catalog/option-seeder.js';
 import { PlatformBootstrap } from '../catalog/platform-bootstrap.js';
 import { PlatformOwnerSeeder } from '../catalog/platform-owner-seeder.js';
 import { RoleSeeder } from '../catalog/role-seeder.js';
+import { OnboardingHoldMiddleware } from '../middleware/onboarding-hold.middleware.js';
+import { EmployeeLinkService } from '../services/people/employee-link.service.js';
 import { SystemClock } from '../common/clock.js';
 import { PinoLogger } from '../common/logger.js';
 import { AppConfig } from '../config/app-config.js';
@@ -41,6 +45,7 @@ import { ErrorHandlerMiddleware } from '../middleware/error-handler.middleware.j
 import { NotFoundMiddleware } from '../middleware/not-found.middleware.js';
 import { RequestIdMiddleware } from '../middleware/request-id.middleware.js';
 import { RequestLoggerMiddleware } from '../middleware/request-logger.middleware.js';
+import { LogStore } from '../platform/logs/log-store.js';
 import { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
 import { RequirePermissionFactory } from '../middleware/require-permission.middleware.js';
 import { RequirePlatformOwnerMiddleware } from '../middleware/require-platform-owner.middleware.js';
@@ -72,12 +77,27 @@ import { WhiteboardRoutes } from '../routes/whiteboard.routes.js';
 import { WorkspaceChatRoutes } from '../routes/workspace-chat.routes.js';
 import { TeamRoutes } from '../routes/team.routes.js';
 import { createPeopleRoutes } from './people.js';
+import type { PeopleJobs } from '../routes/people/people.routes.js';
+import { createFinanceModule, type FinanceModule } from './finance.js';
+import { createManufacturingModule } from './manufacturing.js';
+import { createSalesModule } from './sales.js';
+import { createInsightsModule } from './insights.js';
+import { createProjectAccountingModule } from './project-accounting.js';
+import { createDealDeskModule } from './deal-desk.js';
+import { createWorkCapabilityModule } from './work-capability.js';
+import { createServiceModule } from './service.js';
+import { createSuiteExpansionModule } from './suite-expansion.js';
+import { createSupplyModule, type SupplyModule } from './supply.js';
 import { SprintController } from '../controllers/sprint.controller.js';
 import { SprintRoutes } from '../routes/sprint.routes.js';
 import { CalendarRoutes } from '../routes/calendar.routes.js';
 import { AutomationRoutes } from '../routes/automation.routes.js';
 import { AutomationController } from '../controllers/automation.controller.js';
 import { AutomationService } from '../services/automation.service.js';
+import { AutomationPlatformController } from '../controllers/automation-platform.controller.js';
+import { AutomationPlatformService } from '../services/automation-platform.service.js';
+import { AutomationOpsController } from '../controllers/automation-ops.controller.js';
+import { AutomationOpsService } from '../services/automation-ops.service.js';
 import { AutomationScheduler } from '../services/automation-scheduler.js';
 import { RequireWorkspaceProductFactory } from '../middleware/require-workspace-product.middleware.js';
 import { WorkspaceProductService } from '../services/workspace-product.service.js';
@@ -85,6 +105,8 @@ import { CrmRoutes } from '../routes/crm.routes.js';
 import { CrmController } from '../controllers/crm.controller.js';
 import { CrmContactService } from '../services/crm-contact.service.js';
 import { CrmService } from '../services/crm.service.js';
+import { CrmSalesController } from '../controllers/crm-sales.controller.js';
+import { CrmSalesService } from '../services/crm-sales.service.js';
 import { CalendarController } from '../controllers/calendar.controller.js';
 import { CalendarService } from '../services/calendar.service.js';
 import { SprintService } from '../services/sprint.service.js';
@@ -99,9 +121,17 @@ import { WorkspaceChatService } from '../services/workspace-chat.service.js';
 import { TeamService } from '../services/team.service.js';
 import { attachWorkspaceChatRealtime } from '../realtime/chat-gateway.js';
 import { attachWhiteboardRealtime } from '../realtime/whiteboard-gateway.js';
+import type { RecruitModule } from '../recruit/composition.js';
 import { Server } from '../server.js';
 import { AuthService } from '../services/auth.service.js';
+import { MfaService } from '../services/mfa.service.js';
+import { SsoService } from '../services/sso.service.js';
+import { SsoController } from '../controllers/sso.controller.js';
 import { HealthService } from '../services/health.service.js';
+import { createProbeRouter, Lifecycle } from '../platform/observability/lifecycle.js';
+import { Metrics } from '../platform/observability/metrics.js';
+import { createMetricsRouter } from '../platform/observability/metrics.routes.js';
+import { PgPoolSingleton } from '../platform/sql/pg-pool.js';
 import { InvitationService } from '../services/invitation.service.js';
 import { NavService } from '../services/nav.service.js';
 import { OptionService } from '../services/option.service.js';
@@ -124,6 +154,12 @@ import { objectStoreConfigFromApp } from '../storage/storage-config.js';
 import { WorkspaceFileService } from '../services/workspace-file.service.js';
 import { WorkspaceFileController } from '../controllers/workspace-file.controller.js';
 import { WorkspaceFileRoutes } from '../routes/workspace-file.routes.js';
+import { BillingService } from '../billing/billing.service.js';
+import { createBillingRouters } from '../billing/billing.routes.js';
+import { EntitlementService } from '../billing/entitlement.service.js';
+import { BillingJobs } from '../billing/billing-jobs.js';
+import { PayuClient, payuConfigFromEnv } from '../billing/payu.js';
+import { EntitlementMiddleware } from '../middleware/entitlement.middleware.js';
 
 /**
  * Composition root — the only place that knows how the graph is wired.
@@ -135,6 +171,12 @@ export class CompositionRoot {
     readonly server: Server,
     private readonly objectStore: ReturnType<typeof createObjectStore>,
     private readonly automationScheduler: AutomationScheduler,
+    private readonly recruit: RecruitModule | null = null,
+    private readonly supply: SupplyModule | null = null,
+    private readonly finance: FinanceModule | null = null,
+    private readonly peopleJobs: PeopleJobs | null = null,
+    private readonly billingJobs: BillingJobs | null = null,
+    private readonly workJobs: { start(): void; stop(): void } | null = null,
   ) {}
 
   static bootstrap(env: NodeJS.ProcessEnv = process.env): CompositionRoot {
@@ -207,20 +249,40 @@ export class CompositionRoot {
       roleSeeder,
     );
     const optionSeeder = new OptionSeeder(database);
+    const employeeLinks = new EmployeeLinkService(platform.sql);
+    const entitlements = new EntitlementService(platform.sql, clock);
     const platformBootstrap = new PlatformBootstrap(
       logger,
       navSeeder,
       roleSeeder,
       platformOwnerSeeder,
       optionSeeder,
+      employeeLinks,
+      () => entitlements.ensureAllOrganizations(),
     );
 
     const healthService = new HealthService(clock, config, startedAt, [database, redis]);
+    const lifecycle = new Lifecycle();
+    const metrics = new Metrics({ service: config.serviceName });
+    metrics.gauge('db_pool_connections', 'Postgres pool connections by state', () => {
+      const p = PgPoolSingleton.stats();
+      return p ? [{ labels: { state: 'total' }, value: p.total }, { labels: { state: 'idle' }, value: p.idle }, { labels: { state: 'waiting' }, value: p.waiting }, { labels: { state: 'max' }, value: p.max }] : [];
+    }, ['state']);
+    metrics.gauge('process_ready', '1 when the instance accepts traffic', () => (lifecycle.state === 'ready' ? 1 : 0));
+    const observabilityMounts = [
+      // First: every later request is timed (route templates are resolved when the response ends).
+      { path: '/', router: Router().use(metrics.http()) },
+      // Postgres is required to serve; Redis degrades gracefully (rate limits, rooms fail over).
+      { path: '/health', router: createProbeRouter(lifecycle, { required: [database], optional: [redis] }) },
+      { path: '/metrics', router: createMetricsRouter(metrics, { token: process.env.METRICS_TOKEN?.trim() || null, production: config.isProduction }) },
+    ];
     const organizationService = new OrganizationService(
       clock,
       database,
       organizationRepository,
       userRepository,
+      config.nodeEnv === 'development',
+      entitlements,
     );
     const workspaceService = new WorkspaceService(
       clock,
@@ -228,12 +290,17 @@ export class CompositionRoot {
       memberRepository,
       userRepository,
       organizationService,
+      employeeLinks,
     );
     const workspaceSettingsService = new WorkspaceSettingsService(
       clock,
       platform.sql,
       workspaceService,
     );
+    const logStore = new LogStore(platform.sql, logger);
+    logger.attachSink((level, fields, message) => {
+      logStore.captureApp(level, fields as Record<string, unknown>, message);
+    });
     const roleService = new RoleService(
       clock,
       roleRepository,
@@ -241,12 +308,14 @@ export class CompositionRoot {
       navNodeRepository,
       userRepository,
       permissionService,
+      userNavGrantRepository,
     );
     const navService = new NavService(
       clock,
       navNodeRepository,
       permissionService,
       roleSeeder,
+      entitlements,
     );
     const userGrantService = new UserGrantService(
       clock,
@@ -287,6 +356,7 @@ export class CompositionRoot {
       roleSeeder,
       workspaceSettingsReader,
       workspacePolicyGuard,
+      new MfaService(platform.sql, redis, clock, `${config.authOtpPepper}:mfa`),
     );
     const invitationService = new InvitationService(
       clock,
@@ -305,6 +375,8 @@ export class CompositionRoot {
       platform.outbox,
       workspaceSettingsReader,
       workspacePolicyGuard,
+      employeeLinks,
+      entitlements,
     );
 
     const objectStore = createObjectStore(objectStoreConfigFromApp(config));
@@ -317,7 +389,18 @@ export class CompositionRoot {
     const permit = new RequirePermissionFactory(permissionService);
     const requirePlatformOwner = new RequirePlatformOwnerMiddleware();
 
-    const workspaceProductService = new WorkspaceProductService(platform.sql);
+    const workspaceProductService = new WorkspaceProductService(platform.sql, entitlements);
+    const payu = new PayuClient(payuConfigFromEnv(config.payu));
+    const billingService = new BillingService(platform.sql, clock, config, entitlements, payu);
+    const billingJobs = new BillingJobs(platform.sql, logger, entitlements);
+    const billingRouters = createBillingRouters({
+      billing: billingService,
+      entitlements,
+      requireAuth,
+      requirePlatformOwner,
+      frontendUrl: config.frontendUrl,
+    });
+    const entitlementGate = new EntitlementMiddleware(entitlements);
     const requireWorkspaceProduct = new RequireWorkspaceProductFactory(workspaceProductService);
     const apiPublicOrigin =
       (typeof process.env.API_PUBLIC_URL === 'string' && process.env.API_PUBLIC_URL.trim()) ||
@@ -332,10 +415,155 @@ export class CompositionRoot {
     const automationScheduler = new AutomationScheduler(automationService, logger);
     const workspaceChatService = new WorkspaceChatService(platform.sql, workspaceNotifier, automationService);
 
+    const peopleRoutes = createPeopleRoutes({
+      sql: platform.sql,
+      peopleFiles: peopleFileStore,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      mailer,
+      config,
+      logger,
+      optionService,
+      invitations: invitationService,
+      outbox: platform.outbox,
+      objects: objectStore,
+    });
+    const recruit = peopleRoutes.recruit;
+    const peopleJobs = peopleRoutes.jobs;
+    const workflows = peopleRoutes.workflows;
+    if (workflows !== null) {
+      invitationService.bindOnboarding((actor, workspaceId, employeeId) =>
+        workflows.autoStartOnboarding(actor, workspaceId, employeeId),
+      );
+    }
+    const onboardingHold = Router();
+    onboardingHold.use(new OnboardingHoldMiddleware(employeeLinks).handler);
+    recruit?.instrument(metrics);
+    const supply = createSupplyModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      outbox: platform.outbox,
+      files: peopleFileStore,
+      mailer,
+      logger,
+      frontendUrl: config.frontendUrl,
+      requireProduct: requireWorkspaceProduct,
+      appEvents: automationService,
+      identity: { users: userRepository, hasher, auth: authService, clock },
+      redisUrl: config.redisUrl,
+      orm: dataSource,
+    });
+    const finance = createFinanceModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      approvals: supply.approvals,
+    });
+    const manufacturing = createManufacturingModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      approvals: supply.approvals,
+      notifier: supply.notifier,
+    });
+    const sales = createSalesModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      purchaseOrders: supply.purchaseOrders,
+      payments: { config, secretKey: `${config.authOtpPepper}:payments`, redisUrl: config.redisUrl },
+      orm: dataSource,
+    });
+    const service = createServiceModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      redisUrl: config.redisUrl,
+    });
+    const suite = createSuiteExpansionModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      redisUrl: config.redisUrl,
+    });
+    const insights = createInsightsModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+    });
+    const projectAccounting = createProjectAccountingModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+    });
+    const workCapability = createWorkCapabilityModule({
+      dataSource,
+      logger,
+      requireAuth,
+      permit,
+      notifications: workspaceNotificationDispatch,
+    });
+    const dealDesk = createDealDeskModule({
+      sql: platform.sql,
+      permit,
+      requireAuth,
+      permissions: permissionService,
+      logger,
+      requireProduct: requireWorkspaceProduct,
+      redisUrl: config.redisUrl,
+    });
+
     const app = new App(
       config,
       new HealthRoutes(new HealthController(healthService)),
-      new AuthRoutes(new AuthController(authService), requireAuth),
+      new AuthRoutes(
+        new AuthController(authService),
+        requireAuth,
+        new SsoController(
+          new SsoService(
+            config,
+            logger,
+            clock,
+            platform.sql,
+            database,
+            redis,
+            workspaceSettingsReader,
+            organizationRepository,
+            workspaceRepository,
+            userRepository,
+            roleRepository,
+            memberRepository,
+            hasher,
+            authService,
+            `${config.authOtpPepper}:sso`,
+            entitlements,
+          ),
+        ),
+      ),
       new OrganizationRoutes(
         new OrganizationController(organizationService),
         requireAuth,
@@ -399,30 +627,56 @@ export class CompositionRoot {
       new CalendarRoutes(new CalendarController(new CalendarService(platform.sql)), requireAuth, permit),
       new CrmRoutes(
         new CrmController(new CrmService(platform.sql), new CrmContactService(platform.sql), automationService),
+        new CrmSalesController(new CrmSalesService(platform.sql)),
         requireAuth,
         permit,
       ),
-      new AutomationRoutes(new AutomationController(automationService), requireAuth, permit, requireWorkspaceProduct),
-      createPeopleRoutes({
-        sql: platform.sql,
-        peopleFiles: peopleFileStore,
-        permit,
-        requireAuth,
-        permissions: permissionService,
-        mailer,
-        config,
-        logger,
-        optionService,
-        invitations: invitationService,
-        outbox: platform.outbox,
-      }),
+      (() => {
+        const automationOps = new AutomationOpsService(platform.sql, workspaceProductService, automationService);
+        automationService.bindOps(automationOps);
+        return new AutomationRoutes(
+          new AutomationController(automationService),
+          requireAuth,
+          permit,
+          requireWorkspaceProduct,
+          new AutomationPlatformController(
+            new AutomationPlatformService(
+              platform.sql,
+              workspaceProductService,
+              automationService,
+              apiPublicOrigin,
+              config.frontendUrl,
+            ),
+          ),
+          new AutomationOpsController(automationOps, automationService),
+        );
+      })(),
+      peopleRoutes,
       new OptionRoutes(new OptionController(optionService), requireAuth),
       new MeRoutes(new MeNavController(navService), requireAuth),
       new RequestIdMiddleware(),
-      new RequestLoggerMiddleware(logger),
+      new RequestLoggerMiddleware(logger, logStore),
       new AuthenticateMiddleware(authService),
       new NotFoundMiddleware(),
       new ErrorHandlerMiddleware(logger, config),
+      [
+        ...observabilityMounts,
+        { path: '/api/v1', router: Router().use(entitlementGate.handler) },
+        { path: '/api/v1/billing', router: billingRouters.staff },
+        { path: '/api/v1/public/billing', router: billingRouters.public },
+        { path: '/api/v1', router: onboardingHold },
+        ...(recruit?.publicMounts ?? []),
+        ...supply.mounts,
+        ...finance.mounts,
+        ...manufacturing.mounts,
+        ...sales.mounts,
+        ...service.mounts,
+        ...suite.mounts,
+        ...insights.mounts,
+        ...projectAccounting.mounts,
+        ...dealDesk.mounts,
+        ...workCapability.mounts,
+      ],
     );
 
     return new CompositionRoot(
@@ -430,21 +684,31 @@ export class CompositionRoot {
         const io = attachWhiteboardRealtime(httpServer, {
           corsOrigin: config.corsOrigin,
           authenticate: (token) => authService.resolveAccessToken(token),
-          canJoin: (userId, workspaceId, boardId) => whiteboardService.canJoin(userId, workspaceId, boardId),
+          canJoin: async (userId, workspaceId, boardId) =>
+            (await entitlements.isWorkspaceLicensed(workspaceId, 'wrk')) &&
+            (await whiteboardService.canJoin(userId, workspaceId, boardId)),
           roleFor: (userId, workspaceId, boardId) => whiteboardService.collabRole(userId, workspaceId, boardId),
           displayName: (userId) => whiteboardService.displayName(userId),
         });
         attachWorkspaceChatRealtime(io, {
-          isWorkspaceMember: (workspaceId, userId) =>
-            workspaceChatService.isWorkspaceMember(workspaceId, userId),
+          isWorkspaceMember: async (workspaceId, userId) =>
+            (await entitlements.isWorkspaceLicensed(workspaceId, 'wrk')) &&
+            (await workspaceChatService.isWorkspaceMember(workspaceId, userId)),
           isChannelMember: (workspaceId, channelId, userId) =>
             workspaceChatService.isChannelMember(workspaceId, channelId, userId),
           displayName: (userId) => workspaceChatService.displayName(userId),
           channelAudience: (channelId) => workspaceChatService.channelAudience(channelId),
         });
-      }),
+        recruit?.attachRealtime(io, (token) => authService.resolveAccessToken(token));
+      }, lifecycle),
       objectStore,
       automationScheduler,
+      recruit,
+      supply,
+      finance,
+      peopleJobs,
+      billingJobs,
+      workCapability,
     );
   }
 
@@ -452,5 +716,21 @@ export class CompositionRoot {
     await this.objectStore.ensureReady();
     this.automationScheduler.start();
     await this.server.start();
+    const recruit = this.recruit;
+    if (recruit) {
+      recruit.start();
+      this.server.onShutdown('recruit', () => recruit.stop());
+    }
+    this.supply?.start();
+    this.finance?.start();
+    const peopleJobs = this.peopleJobs;
+    if (peopleJobs) {
+      peopleJobs.start();
+      this.server.onShutdown('people-jobs', async () => peopleJobs.stop());
+    }
+    this.billingJobs?.start();
+    if (this.billingJobs) this.server.onShutdown('billing-jobs', async () => this.billingJobs?.stop());
+    this.workJobs?.start();
+    if (this.workJobs) this.server.onShutdown('work-jobs', async () => this.workJobs?.stop());
   }
 }

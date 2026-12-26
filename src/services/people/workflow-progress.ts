@@ -2,6 +2,7 @@ import type { SqlExecutor } from '../../platform/sql/sql-session.js';
 import type { WorkflowRepository } from '../../repositories/people/workflow.repository.js';
 import type { WorkflowTaskRepository } from '../../repositories/people/workflow-task.repository.js';
 import { todayIso } from './workflow-common.js';
+import { workflowHooks } from './workflow-hooks.js';
 
 export type ProgressResult = {
   status: string;
@@ -43,7 +44,9 @@ export class WorkflowProgress {
       counts.requiredTotal > 0
         ? { done: counts.requiredDone, total: counts.requiredTotal }
         : { done: counts.done, total: counts.total };
-    const complete = basis.total > 0 && basis.done >= basis.total;
+    const finished = basis.total > 0 && basis.done >= basis.total;
+    const held = finished ? await workflowHooks.holdCompletion(tx, { workspaceId, kind, workflowId }) : null;
+    const complete = finished && held === null;
     const progress = basis.total === 0 ? 0 : Math.round((100 * basis.done) / basis.total);
 
     let status: string;

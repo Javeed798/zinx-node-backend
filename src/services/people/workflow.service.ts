@@ -33,10 +33,15 @@ import {
   slugFor,
   todayIso,
 } from './workflow-common.js';
+import type { EmployeeExitService } from './employee-exit.js';
+import { workflowHooks } from './workflow-hooks.js';
+import { seedDefaultTemplates } from './workflow-template.service.js';
 import type { WorkflowProgress } from './workflow-progress.js';
 import { DEFAULT_EMPLOYEE_TEMP_PASSWORD } from '../../constants/employee-provisioning.js';
 
 const OPEN = ['pending', 'in_progress', 'overdue'];
+
+export type OnboardingStart = { workflowId: string | null; reason: string | null };
 
 export class WorkflowService {
   private readonly workflows = new WorkflowRepository();
@@ -49,6 +54,7 @@ export class WorkflowService {
     private readonly access: PeopleAccess,
     private readonly notifier: PeopleNotifier,
     private readonly progress: WorkflowProgress,
+    private readonly exit: EmployeeExitService,
   ) {}
 
   // --- Start ---------------------------------------------------------------
@@ -63,16 +69,32 @@ export class WorkflowService {
   }
 
   /**
-   * Starts the workspace's default onboarding for a new joiner. Not wired to employee
-   * creation (that file is not ours); call it from there when `auto_assign` is wanted.
+   * Starts the workspace's default onboarding for a new joiner (seeding the starter templates
+   * the first time). Never throws: the hire itself must not fail because onboarding could not
+   * start, so the outcome is reported for the caller to show.
    */
-  async autoStartOnboarding(actor: Actor, workspaceId: string, employeeId: string): Promise<string | null> {
-    return this.sql.run(async (tx) => {
-      const scope = await this.access.scope(tx, actor, workspaceId, slugFor('onboarding'));
-      const templateId = await this.workflows.defaultTemplateId(tx, workspaceId, 'onboarding');
-      if (templateId === null || (await this.workflows.hasOpen(tx, employeeId, 'onboarding'))) return null;
-      return this.startInTx(tx, scope, actor, 'onboarding', { employeeId, templateId });
-    });
+  async autoStartOnboarding(actor: Actor, workspaceId: string, employeeId: string): Promise<OnboardingStart> {
+    try {
+      return await this.sql.run(async (tx) => {
+        const scope = await this.access.scope(tx, actor, workspaceId, slugFor('onboarding'));
+        if (await this.workflows.hasOpen(tx, employeeId, 'onboarding')) {
+          return { workflowId: null, reason: 'An onboarding process is already running' };
+        }
+        let templateId = await this.workflows.defaultTemplateId(tx, workspaceId, 'onboarding');
+        if (templateId === null) {
+          await seedDefaultTemplates(tx, this.templates, workspaceId, 'onboarding', actor.userId);
+          templateId = await this.workflows.defaultTemplateId(tx, workspaceId, 'onboarding');
+        }
+        if (templateId === null) return { workflowId: null, reason: 'No active onboarding template' };
+        return { workflowId: await this.startInTx(tx, scope, actor, 'onboarding', { employeeId, templateId }), reason: null };
+      });
+    } catch (error) {
+      return { workflowId: null, reason: error instanceof Error ? error.message : 'Onboarding could not be started' };
+    }
+  }
+
+  async hasOpenProcess(tx: SqlExecutor, employeeId: string, kind: WorkflowKind): Promise<boolean> {
+    return this.workflows.hasOpen(tx, employeeId, kind);
   }
 
   private async startInTx(
@@ -163,6 +185,9 @@ export class WorkflowService {
       }
     }
     await this.progress.recompute(tx, workspaceId, kind, workflowId, actor.userId);
+    await workflowHooks.afterStart(tx, {
+      workspaceId, organizationId: scope.organizationId, kind, workflowId, employeeId: employee.id, actorUserId: actor.userId,
+    });
 
     const label = kindLabel(kind);
     const due = dueDate;
@@ -279,6 +304,9 @@ export class WorkflowService {
       }
       const wasCompleted = row.status === 'completed';
       if (!wasCompleted) {
+        await workflowHooks.beforeComplete(tx, {
+          workspaceId, organizationId: scope.organizationId, kind, workflowId: id, employeeId: row.employeeId, actorUserId: actor.userId,
+        });
         await this.tasks.completeOpen(tx, id);
         await this.progress.recompute(tx, workspaceId, kind, id, actor.userId);
       }
@@ -287,13 +315,16 @@ export class WorkflowService {
         if (employee === null) throw new NotFoundError('Employee', row.employeeId);
         const leaveDate = input.leaveDate ?? row.lastWorkingDay ?? todayIso();
         if (leaveDate < employee.joinDate) throw new ValidationError({ leaveDate: 'Leave date is before the join date' });
-        await this.workflows.markEmployeeLeft(tx, workspaceId, row.employeeId, {
-          status: input.employeeStatus ?? 'terminated',
+        await this.exit.schedule(tx, {
+          workspaceId,
+          workflowId: id,
+          employeeId: row.employeeId,
           leaveDate,
+          status: input.employeeStatus ?? 'terminated',
+          actorUserId: actor.userId,
         });
-        await this.workflows.update(tx, id, { lastWorkingDay: leaveDate });
       }
-      if (!wasCompleted) await this.announceCompleted(tx, scope, kind, row, actor.userId);
+      if (!wasCompleted) await this.announceCompleted(tx, scope, kind, row, actor.userId, { applyExit: false });
     });
     return this.detail(actor, workspaceId, kind, id);
   }
@@ -305,6 +336,10 @@ export class WorkflowService {
       const row = await this.requireWorkflow(tx, workspaceId, kind, id);
       if (!OPEN.includes(row.status)) throw new ConflictError('WORKFLOW_CLOSED', 'Only an open process can be cancelled');
       await this.workflows.setStatus(tx, id, 'cancelled');
+      await this.exit.unschedule(tx, id);
+      await workflowHooks.afterCancel(tx, {
+        workspaceId, organizationId: scope.organizationId, kind, workflowId: id, employeeId: row.employeeId, actorUserId: actor.userId,
+      });
       if (row.employeeUserId) {
         await this.notifier.notify(tx, {
           userId: row.employeeUserId,
@@ -435,10 +470,28 @@ export class WorkflowService {
     kind: WorkflowKind,
     row: Pick<WorkflowRow, 'id' | 'employeeId' | 'employeeName' | 'employeeUserId' | 'templateName'>,
     actorId: string,
+    options: { applyExit?: boolean } = {},
   ): Promise<void> {
     const label = kindLabel(kind);
     if (kind === 'onboarding') {
       await this.workflows.markEmployeeActive(tx, scope.workspaceId, row.employeeId);
+    }
+    if (kind === 'offboarding' && options.applyExit !== false) {
+      const [plan] = await tx.query<{ lastWorkingDay: string | null; exitStatus: string | null }>(
+        `SELECT to_char(last_working_day, 'YYYY-MM-DD') AS "lastWorkingDay", exit_status AS "exitStatus"
+           FROM peo_workflows WHERE id = $1`,
+        [row.id],
+      );
+      if (plan && plan.exitStatus === null) {
+        await this.exit.schedule(tx, {
+          workspaceId: scope.workspaceId,
+          workflowId: row.id,
+          employeeId: row.employeeId,
+          leaveDate: plan.lastWorkingDay ?? todayIso(),
+          status: 'terminated',
+          actorUserId: actorId,
+        });
+      }
     }
     if (row.employeeUserId) {
       await this.notifier.notify(tx, {

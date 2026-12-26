@@ -4,6 +4,8 @@ import { config as loadEnv } from 'dotenv';
 import pg from 'pg';
 
 import { AppConfig } from '../config/app-config.js';
+import { createRuntimeDataSource } from '../database/data-source.js';
+import { bindOrm } from '../database/orm.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import { WhiteboardRepository } from '../repositories/whiteboard.repository.js';
 import { JwtAccessToken } from '../security/jwt-access-token.js';
@@ -16,6 +18,16 @@ loadEnv();
 
 const config = AppConfig.load();
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
+
+// Chat repositories read through TypeORM (`orm()`), so this process needs its own bound data source.
+const dataSource = createRuntimeDataSource(config);
+await dataSource.initialize();
+bindOrm(dataSource);
+
+// Socket handlers are async; one failed lookup must not take down every live call and board.
+process.on('unhandledRejection', (reason) => {
+  console.error(JSON.stringify({ service: 'zinx-collab', event: 'unhandled_rejection', error: reason instanceof Error ? reason.stack ?? reason.message : String(reason) }));
+});
 const boards = new WhiteboardRepository();
 const chatRepo = new WorkspaceChatRepository();
 const tokens = new JwtAccessToken(config);

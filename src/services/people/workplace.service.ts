@@ -65,6 +65,17 @@ export class WorkplaceService {
       const scope = await this.access.scope(tx, actor, workspaceId, LOCATIONS_SLUG);
       this.access.requireLevel(scope, AccessLevel.UPDATE, 'You cannot remove locations');
       if ((await this.repo.findLocation(tx, workspaceId, id)) === null) throw new NotFoundError('Location', id);
+      const [use] = await tx.query<{ transfers: number }>(
+        `SELECT count(*)::int AS transfers FROM peo_transfers
+          WHERE workspace_id = $1 AND to_location_id = $2 AND status IN ('draft', 'pending', 'approved') AND deleted_at IS NULL`,
+        [workspaceId, id],
+      );
+      if (use && use.transfers > 0) {
+        throw new ConflictError(
+          'LOCATION_IN_USE',
+          `${use.transfers} open transfer${use.transfers === 1 ? '' : 's'} move people to this location. Complete or cancel them first.`,
+        );
+      }
       await this.repo.deleteLocation(tx, workspaceId, id);
     });
   }

@@ -75,6 +75,11 @@ export class RbacRoutes {
       rolesRead,
       roleController.listForUser,
     );
+    this.router.get(
+      '/users/:userId/access',
+      rolesRead,
+      roleController.effectiveAccess,
+    );
     this.router.get('/users/:id/grants', usersRead, userGrantController.list);
     this.router.post('/users/:id/grants', usersWrite, userGrantController.setGrant);
     this.router.delete(

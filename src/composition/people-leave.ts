@@ -18,6 +18,7 @@ import { LeaveEncashmentService } from '../services/people/leave-encashment.serv
 import { LeaveExpiryService } from '../services/people/leave-expiry.service.js';
 import { LeaveLedger } from '../services/people/leave-ledger.js';
 import { LeaveReportService } from '../services/people/leave-report.service.js';
+import { exitParticipants } from '../services/people/employee-exit.js';
 import { LeaveRequestService } from '../services/people/leave-request.service.js';
 import type { PeopleAccess } from '../services/people/people-access.js';
 import type { PeopleNotifier } from '../services/people/people-notifier.js';
@@ -43,10 +44,24 @@ export function createLeaveModule(deps: {
   const compOffs = new LeaveCompOffService(sql, access, ledger, notifier);
   const accrual = new LeaveAccrualService(sql, access, ledger, notifier);
   const expiry = new LeaveExpiryService(sql, access, ledger, notifier, compOffs);
+  const requests = new LeaveRequestService(sql, access, ledger, notifier);
+  exitParticipants.register({
+    name: 'people.leave',
+    async onExit(tx, ctx) {
+      const { withdrawn, straddling } = await requests.withdrawAfter(tx, ctx.workspaceId, ctx.employeeId, ctx.leaveDate, ctx.actorUserId);
+      if (withdrawn + straddling === 0) return null;
+      return {
+        step: 'leave',
+        done: withdrawn,
+        summary: withdrawn ? `${withdrawn} future leave request${withdrawn === 1 ? '' : 's'} withdrawn and balance restored.` : 'No future leave to withdraw.',
+        followUp: straddling ? `${straddling} leave request${straddling === 1 ? '' : 's'} run past the last working day; shorten or settle them.` : null,
+      };
+    },
+  });
 
   const router = new LeaveRoutes(
     new LeaveConfigController(new LeaveConfigService(sql, access)),
-    new LeaveRequestController(new LeaveRequestService(sql, access, ledger, notifier)),
+    new LeaveRequestController(requests),
     new LeaveBalanceController(
       new LeaveBalanceService(sql, access, ledger, notifier),
       accrual,

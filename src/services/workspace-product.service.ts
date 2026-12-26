@@ -1,8 +1,8 @@
 import {
-  DEFAULT_WORKSPACE_PRODUCTS,
   PRODUCT_KEYS,
   type ProductKey,
 } from '../catalog/product-modules.js';
+import type { EntitlementService } from '../billing/entitlement.service.js';
 import { AuthorizationError } from '../errors/authorization-error.js';
 import { NotFoundError } from '../errors/not-found-error.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
@@ -15,20 +15,30 @@ export class WorkspaceProductService {
   private readonly products = new WorkspaceProductRepository();
   private readonly projects = new ProjectRepository();
 
-  constructor(private readonly sql: UnitOfWork) {}
+  constructor(
+    private readonly sql: UnitOfWork,
+    private readonly entitlements: EntitlementService | null = null,
+  ) {}
 
   async list(actor: Actor, workspaceId: string) {
     return this.sql.read(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
       const rows = await this.products.list(tx, workspaceId);
+      const licensed = this.entitlements ? await this.entitlements.productsForWorkspace(workspaceId) : rows.map((r) => r.productKey);
+      const allowed = new Set(licensed);
+      const items = rows.filter((row) => allowed.has(row.productKey));
       return {
-        products: rows.map((r) => r.productKey),
-        items: rows,
+        products: items.map((r) => r.productKey),
+        items,
       };
     });
   }
 
   async isEnabled(workspaceId: string, productKey: ProductKey): Promise<boolean> {
+    if (this.entitlements) {
+      const licensed = await this.entitlements.isWorkspaceLicensed(workspaceId, productKey);
+      if (!licensed) return false;
+    }
     return this.sql.read(async (tx) => this.products.isEnabled(tx, workspaceId, productKey));
   }
 
@@ -36,7 +46,9 @@ export class WorkspaceProductService {
   async listProductKeys(workspaceId: string): Promise<ProductKey[]> {
     return this.sql.read(async (tx) => {
       const rows = await this.products.list(tx, workspaceId);
-      return rows.map((r) => r.productKey);
+      if (!this.entitlements) return rows.map((r) => r.productKey);
+      const licensed = new Set(await this.entitlements.productsForWorkspace(workspaceId));
+      return rows.map((r) => r.productKey).filter((key) => licensed.has(key));
     });
   }
 
@@ -51,8 +63,8 @@ export class WorkspaceProductService {
   }
 
   async replace(actor: Actor, workspaceId: string, productKeys: ProductKey[]) {
-    if (!actor.isOrgAdmin && !actor.isSuper) {
-      throw new AuthorizationError('FORBIDDEN', 'Only organization admins can change workspace products.');
+    if (!actor.isSuper) {
+      throw new AuthorizationError('FORBIDDEN', 'Workspace products follow the organization plan and cannot be edited.');
     }
     const unique = [...new Set(productKeys)].filter((k) => PRODUCT_KEYS.includes(k));
     await this.sql.run(async (tx) => {
@@ -62,9 +74,13 @@ export class WorkspaceProductService {
     return this.list(actor, workspaceId);
   }
 
-  async seedNewWorkspace(workspaceId: string, keys: readonly ProductKey[] = DEFAULT_WORKSPACE_PRODUCTS) {
+  async seedNewWorkspace(workspaceId: string, _keys?: readonly ProductKey[]) {
+    if (this.entitlements) {
+      await this.entitlements.seedWorkspace(workspaceId);
+      return;
+    }
     await this.sql.run(async (tx) => {
-      await this.products.enableDefaults(tx, workspaceId, keys);
+      await this.products.enableDefaults(tx, workspaceId, PRODUCT_KEYS);
     });
   }
 

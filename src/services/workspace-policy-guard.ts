@@ -146,20 +146,10 @@ export class WorkspacePolicyGuard {
     }
   }
 
-  assertMfaPolicy(profile: SettingsProfile | null, summary: RoleSummary): void {
+  mfaRequired(profile: SettingsProfile | null, summary: RoleSummary): boolean {
     if (profile === null || summary.isSuper) {
-      return;
+      return false;
     }
-    const admin = summary.isOrgAdmin;
-    const required =
-      profile.security.requireMfa || (admin && profile.security.requireMfaForAdmins);
-    if (!required) {
-      return;
-    }
-    // MFA enrollment is not wired yet — block with a clear message instead of silently ignoring policy.
-    throw new AuthenticationError(
-      'MFA_REQUIRED',
-      'Multi-factor authentication is required for this workspace. Enrollment will be available in a follow-up release.',
-    );
+    return profile.security.requireMfa || (summary.isOrgAdmin && profile.security.requireMfaForAdmins);
   }
 }

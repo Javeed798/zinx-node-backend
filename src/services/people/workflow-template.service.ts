@@ -123,37 +123,7 @@ export class WorkflowTemplateService {
   }
 
   private async seed(tx: SqlExecutor, workspaceId: string, kind: WorkflowKind, createdBy: string) {
-    let created = 0;
-    let skipped = 0;
-    const hasDefault = (await this.templates.list(tx, workspaceId, kind, true)).some((row) => row.isDefault);
-    let defaultTaken = hasDefault;
-    for (const spec of DEFAULT_TEMPLATES.filter((template) => template.kind === kind)) {
-      if (await this.templates.nameTaken(tx, workspaceId, kind, spec.name)) {
-        skipped += 1;
-        continue;
-      }
-      const id = randomUUID();
-      const makeDefault = spec.isDefault === true && !defaultTaken;
-      if (makeDefault) defaultTaken = true;
-      await this.templates.insert(tx, {
-        id,
-        workspaceId,
-        kind,
-        createdBy,
-        values: {
-          name: spec.name,
-          description: spec.description,
-          isDefault: makeDefault,
-          autoAssign: spec.autoAssign ?? false,
-          dueDays: spec.dueDays,
-          targetRole: spec.targetRole,
-          separationType: spec.separationType ?? null,
-        },
-      });
-      await this.templates.replaceTasks(tx, id, spec.tasks);
-      created += 1;
-    }
-    return { created, skipped };
+    return seedDefaultTemplates(tx, this.templates, workspaceId, kind, createdBy);
   }
 
   private async detail(tx: SqlExecutor, workspaceId: string, kind: WorkflowKind, id: string) {
@@ -173,4 +143,45 @@ export class WorkflowTemplateService {
       throw new ConflictError('TEMPLATE_NAME_TAKEN', 'A template with that name already exists');
     }
   }
+}
+
+/** Idempotent: starter templates are matched by name and never overwritten. */
+export async function seedDefaultTemplates(
+  tx: SqlExecutor,
+  templates: WorkflowTemplateRepository,
+  workspaceId: string,
+  kind: WorkflowKind,
+  createdBy: string,
+): Promise<{ created: number; skipped: number }> {
+  let created = 0;
+  let skipped = 0;
+  const hasDefault = (await templates.list(tx, workspaceId, kind, true)).some((row) => row.isDefault);
+  let defaultTaken = hasDefault;
+  for (const spec of DEFAULT_TEMPLATES.filter((template) => template.kind === kind)) {
+    if (await templates.nameTaken(tx, workspaceId, kind, spec.name)) {
+      skipped += 1;
+      continue;
+    }
+    const id = randomUUID();
+    const makeDefault = spec.isDefault === true && !defaultTaken;
+    if (makeDefault) defaultTaken = true;
+    await templates.insert(tx, {
+      id,
+      workspaceId,
+      kind,
+      createdBy,
+      values: {
+        name: spec.name,
+        description: spec.description,
+        isDefault: makeDefault,
+        autoAssign: spec.autoAssign ?? false,
+        dueDays: spec.dueDays,
+        targetRole: spec.targetRole,
+        separationType: spec.separationType ?? null,
+      },
+    });
+    await templates.replaceTasks(tx, id, spec.tasks);
+    created += 1;
+  }
+  return { created, skipped };
 }

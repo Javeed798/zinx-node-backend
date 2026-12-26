@@ -151,4 +151,18 @@ export class WorkspaceSettingsController extends BaseController {
       await this.settings.listActivity(actorOf(req), workspaceId, readPage(req.query)),
     );
   };
+
+  listLogs = async (req: Request, res: Response): Promise<void> => {
+    const workspaceId = parseUuidParam(req.params.id, 'id');
+    const query = req.query as Record<string, unknown>;
+    this.ok(
+      res,
+      await this.settings.listLogs(actorOf(req), workspaceId, readPage(req.query), {
+        kind: typeof query.kind === 'string' ? query.kind : undefined,
+        q: typeof query.q === 'string' ? query.q : undefined,
+        level: typeof query.level === 'string' ? query.level : undefined,
+        source: typeof query.source === 'string' ? query.source : undefined,
+      }),
+    );
+  };
 }

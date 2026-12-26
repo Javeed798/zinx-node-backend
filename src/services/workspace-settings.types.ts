@@ -73,6 +73,7 @@ export type OidcConfig = {
   clientId: string | null;
   scopes: string[];
   enforceDomains: string[];
+  jitProvisioning: boolean;
 };
 
 export type SessionPolicy = {
@@ -268,6 +269,7 @@ export const DEFAULT_SETTINGS_PROFILE: SettingsProfile = {
       issuer: null,
       clientId: null,
       scopes: ['openid', 'profile', 'email'],
+      jitProvisioning: false,
       enforceDomains: [],
     },
   },

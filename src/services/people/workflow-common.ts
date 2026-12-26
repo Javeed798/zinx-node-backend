@@ -61,7 +61,7 @@ export type TaskActors = {
  *  - HR always;
  *  - an explicitly assigned person (after "reassign") and nobody else of that role;
  *  - otherwise the employee for `employee` tasks and their direct manager for `manager` tasks.
- * `it` / `finance` tasks need HR or an explicit assignee (Zinx has no IT/finance role).
+ * `it` / `finance` tasks need HR or an explicit assignee (Holqen has no IT/finance role).
  */
 export function canActOnTask(scope: PeopleScope, task: TaskActors): boolean {
   if (scope.isHr) return true;

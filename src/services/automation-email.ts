@@ -24,7 +24,7 @@ export function smtpCredFromSecret(secret: Record<string, unknown> | null): Smtp
     user,
     password,
     fromEmail,
-    fromName: typeof secret.fromName === 'string' ? secret.fromName : 'Zinx Automations',
+    fromName: typeof secret.fromName === 'string' ? secret.fromName : 'Holqen Automations',
   };
 }
 

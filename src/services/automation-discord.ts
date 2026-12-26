@@ -24,5 +24,5 @@ export function discordWebhookFromSecret(secret: Record<string, unknown> | null)
 }
 
 export async function testDiscordWebhook(webhookUrl: string): Promise<void> {
-  await discordWebhookPost(webhookUrl, { content: 'Zinx Automations — connection test OK' });
+  await discordWebhookPost(webhookUrl, { content: 'Holqen Automations — connection test OK' });
 }

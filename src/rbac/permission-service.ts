@@ -20,6 +20,7 @@ const PERMISSION_LEVELS = new SqlQuery(
        SELECT n.slug AS slug, g.level AS level
          FROM core_role_nav_grants g
          JOIN core_user_roles ur ON ur.role_id = g.role_id
+         JOIN core_roles rl ON rl.id = g.role_id AND rl.deleted_at IS NULL
          JOIN core_nav_nodes n ON n.id = g.nav_node_id
         WHERE ur.user_id = $1
           AND n.deleted_at IS NULL

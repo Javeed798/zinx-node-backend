@@ -123,6 +123,7 @@ export const securitySettingsSchema = z
         clientId: z.string().max(255).nullable().optional(),
         scopes: z.array(z.string().max(64)).max(20).optional(),
         enforceDomains: z.array(z.string().max(255)).max(100).optional(),
+        jitProvisioning: z.boolean().optional(),
       })
       .optional(),
   })
