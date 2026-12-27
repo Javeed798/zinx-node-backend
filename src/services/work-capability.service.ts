@@ -33,9 +33,13 @@ import {
   PrjTaskTemplateRecord,
   PrjTaskWatcherRecord,
 } from '../persistence/work-capability.records.js';
+import { PrjBaselineRecord, PrjBaselineTaskRecord } from '../persistence/work-pmo-control.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
 import type { Actor } from '../types/actor.js';
+import type { WorkPmoService } from './work-pmo.service.js';
+import { pageItems, type WorkListQuery } from './work-page.js';
+import { criticalPath, slipDays } from './work-schedule.js';
 import type { WorkspaceNotificationDispatch } from './workspace-notification-dispatch.js';
 
 type Person = { id: string; firstName: string; lastName: string; email: string };
@@ -46,6 +50,7 @@ export class WorkCapabilityService {
   constructor(
     private readonly orm: OrmUnitOfWork,
     private readonly notifications: WorkspaceNotificationDispatch,
+    private readonly pmo: WorkPmoService,
   ) {}
 
   listLabels(actor: Actor, workspaceId: string) {
@@ -426,19 +431,20 @@ export class WorkCapabilityService {
         throw new ValidationError({ dueOn: 'Due date cannot be before the start date' });
       }
       task.updatedAt = new Date();
+      const leaveWarning = await this.pmo.applyPromise(tx, workspaceId, task);
       await tx.em.save(task);
-      return { id: task.id, startOn: task.startOn, dueOn: task.dueOn };
+      return { id: task.id, startOn: task.startOn, dueOn: task.dueOn, promiseOn: task.promiseOn, leaveWarning };
     });
   }
 
-  listTemplates(actor: Actor, workspaceId: string) {
+  listTemplates(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const items = await tx.em.find(PrjTaskTemplateRecord, {
         where: { workspaceId, deletedAt: IsNull() },
         order: { createdAt: 'DESC' },
       });
-      return { items };
+      return pageItems(items, query);
     });
   }
 
@@ -512,7 +518,7 @@ export class WorkCapabilityService {
     });
   }
 
-  listRecurrences(actor: Actor, workspaceId: string) {
+  listRecurrences(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.run(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       await this.runDueRecurrences(tx, workspaceId, actor.userId);
@@ -520,7 +526,7 @@ export class WorkCapabilityService {
         where: { workspaceId },
         order: { nextOn: 'ASC' },
       });
-      return { items };
+      return pageItems(items, query);
     });
   }
 
@@ -566,10 +572,22 @@ export class WorkCapabilityService {
     });
   }
 
-  listReleases(actor: Actor, workspaceId: string, projectId?: string) {
+  listReleases(actor: Actor, workspaceId: string, projectId?: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
-      return this.listReleasesOn(tx, workspaceId, projectId);
+      const board = await this.listReleasesOn(tx, workspaceId, projectId);
+      const shipped = board.items.filter((row) => row.status === 'shipped');
+      const upcoming = board.items.filter((row) => row.status !== 'shipped' && row.status !== 'cancelled');
+      const filtered =
+        query.status === 'shipped' ? shipped : query.status === 'open' ? upcoming : board.items;
+      return {
+        ...pageItems(filtered, query),
+        summary: {
+          shipped: shipped.length,
+          open: upcoming.length,
+          tasks: board.items.reduce((sum, row) => sum + row.taskCount, 0),
+        },
+      };
     });
   }
 
@@ -736,7 +754,7 @@ export class WorkCapabilityService {
     });
   }
 
-  workload(actor: Actor, workspaceId: string) {
+  workload(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const projects = await tx.em.find(ProjectRecord, { where: { workspaceId, deletedAt: IsNull() } });
@@ -794,10 +812,17 @@ export class WorkCapabilityService {
           loadPercent: capacityMinutes === 0 ? 100 : Math.round((assignedMinutes / capacityMinutes) * 100),
         };
       });
+      const items = rows.sort((a, b) => b.loadPercent - a.loadPercent);
       return {
         weekStart: isoDate(weekStart),
         weekEnd: isoDate(weekEnd),
-        items: rows.sort((a, b) => b.loadPercent - a.loadPercent),
+        ...pageItems(items, query),
+        summary: {
+          people: items.length,
+          overloaded: items.filter((row) => row.loadPercent > 100).length,
+          openTasks: items.reduce((sum, row) => sum + row.openTasks, 0),
+          leaveDays: items.reduce((sum, row) => sum + row.leaveDays, 0),
+        },
       };
     });
   }
@@ -847,7 +872,7 @@ export class WorkCapabilityService {
     });
   }
 
-  listIntakeInbox(actor: Actor, workspaceId: string) {
+  listIntakeInbox(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const forms = await tx.em.find(PrjIntakeFormRecord, { where: { workspaceId, deletedAt: IsNull() } });
@@ -856,28 +881,26 @@ export class WorkCapabilityService {
         ? await tx.em.find(PrjIntakeSubmissionRecord, {
             where: { formId: In(formIds) },
             order: { createdAt: 'DESC' },
-            take: 200,
           })
         : [];
       const formById = new Map(forms.map((form) => [form.id, form]));
-      return {
-        items: submissions.map((row) => {
-          const form = formById.get(row.formId);
-          return {
-            id: row.id,
-            formId: row.formId,
-            formName: form?.name ?? 'Intake',
-            projectId: form?.projectId ?? null,
-            taskId: row.taskId,
-            title: row.title,
-            body: row.body,
-            submitterName: row.submitterName,
-            submitterEmail: row.submitterEmail,
-            triageStatus: row.triageStatus ?? 'new',
-            createdAt: row.createdAt,
-          };
-        }),
-      };
+      const items = submissions.map((row) => {
+        const form = formById.get(row.formId);
+        return {
+          id: row.id,
+          formId: row.formId,
+          formName: form?.name ?? 'Intake',
+          projectId: form?.projectId ?? null,
+          taskId: row.taskId,
+          title: row.title,
+          body: row.body,
+          submitterName: row.submitterName,
+          submitterEmail: row.submitterEmail,
+          triageStatus: row.triageStatus ?? 'new',
+          createdAt: row.createdAt,
+        };
+      });
+      return pageItems(items, query);
     });
   }
 
@@ -937,6 +960,27 @@ export class WorkCapabilityService {
         tx,
         tasks.map((task) => task.assigneeId).filter((id): id is string => Boolean(id)),
       );
+      const dependsOn = new Map(tasks.map((task) => [task.id, [] as string[]]));
+      for (const link of links) {
+        if (link.kind === 'blocks') dependsOn.get(link.toTaskId)?.push(link.fromTaskId);
+        if (link.kind === 'blocked_by') dependsOn.get(link.fromTaskId)?.push(link.toTaskId);
+      }
+      const path = criticalPath(
+        tasks.map((task) => ({
+          id: task.id,
+          startOn: task.startOn,
+          dueOn: task.dueOn,
+          dependsOn: dependsOn.get(task.id) ?? [],
+        })),
+      );
+      const baselines = projectIds.length
+        ? await tx.em.find(PrjBaselineRecord, { where: { projectId: In(projectIds), isCurrent: true } })
+        : [];
+      const baselineIds = baselines.map((row) => row.id);
+      const baselineTasks = baselineIds.length
+        ? await tx.em.find(PrjBaselineTaskRecord, { where: { baselineId: In(baselineIds) } })
+        : [];
+      const baselineByTask = new Map(baselineTasks.map((row) => [row.taskId, row]));
       return {
         items: tasks.map((task) => {
           const kids = children.get(task.id) ?? [];
@@ -952,6 +996,8 @@ export class WorkCapabilityService {
                     ? 50
                     : 0;
           const person = task.assigneeId ? people.get(task.assigneeId) : undefined;
+          const baseline = baselineByTask.get(task.id);
+          const pathRow = path.get(task.id);
           return {
             id: task.id,
             projectId: task.projectId,
@@ -962,10 +1008,13 @@ export class WorkCapabilityService {
             dueOn: task.dueOn,
             progress,
             description: task.description,
-            dependsOn: links
-              .filter((link) => link.kind === 'blocks' && link.toTaskId === task.id)
-              .map((link) => link.fromTaskId)
-              .concat(links.filter((link) => link.kind === 'blocked_by' && link.fromTaskId === task.id).map((link) => link.toTaskId)),
+            dependsOn: dependsOn.get(task.id) ?? [],
+            milestone: task.milestone,
+            critical: pathRow?.critical ?? false,
+            slackDays: pathRow?.slackDays ?? 0,
+            baselineStartOn: baseline?.startOn ?? null,
+            baselineDueOn: baseline?.dueOn ?? null,
+            slipDays: slipDays(task.dueOn, baseline?.dueOn ?? null),
           };
         }),
         links: links
@@ -980,14 +1029,14 @@ export class WorkCapabilityService {
     });
   }
 
-  listIntakeForms(actor: Actor, workspaceId: string) {
+  listIntakeForms(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const items = await tx.em.find(PrjIntakeFormRecord, {
         where: { workspaceId, deletedAt: IsNull() },
         order: { createdAt: 'DESC' },
       });
-      return { items };
+      return pageItems(items, query);
     });
   }
 
@@ -1133,6 +1182,8 @@ export class WorkCapabilityService {
       assignedBy: input.assigneeId ? input.createdBy : null,
       startOn: null,
       dueOn: input.dueOn ?? null,
+      promiseOn: input.dueOn ?? null,
+      milestone: false,
       startedAt: null,
       completedAt: null,
       estimateMinutes: input.estimateMinutes,

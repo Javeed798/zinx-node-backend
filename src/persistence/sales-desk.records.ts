@@ -17,6 +17,9 @@ export class SlsDeskSettingsRecord {
   @Column({ type: 'boolean', name: 'portal_enabled' })
   portalEnabled!: boolean;
 
+  @Column({ type: 'numeric', name: 'min_order_amount' })
+  minOrderAmount!: string;
+
   @Column({ type: 'uuid', name: 'updated_by', nullable: true })
   updatedBy!: string | null;
 

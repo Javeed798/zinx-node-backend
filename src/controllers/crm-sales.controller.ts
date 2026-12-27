@@ -20,6 +20,7 @@ import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
 import { parseUuidParam } from '../http/request-params.js';
 import { zodDetails } from '../http/zod-details.js';
+import { assistantAskBody, assistantSummaryBody, type CrmAssistantService } from '../services/crm-assistant.service.js';
 import type { CrmSalesService } from '../services/crm-sales.service.js';
 import { BaseController } from './base.controller.js';
 
@@ -30,9 +31,24 @@ function parse<T>(schema: ZodType<T>, input: unknown): T {
 }
 
 export class CrmSalesController extends BaseController {
-  constructor(private readonly sales: CrmSalesService) {
+  constructor(
+    private readonly sales: CrmSalesService,
+    private readonly assistant: CrmAssistantService,
+  ) {
     super();
   }
+
+  assistantDesk = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.assistant.desk(actorOf(req), this.workspace(req)));
+  };
+
+  assistantAsk = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.assistant.ask(actorOf(req), this.workspace(req), parse(assistantAskBody, req.body)));
+  };
+
+  assistantSummary = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.assistant.summarize(actorOf(req), this.workspace(req), parse(assistantSummaryBody, req.body)));
+  };
 
   private workspace(req: Request): string {
     return parseUuidParam(req.params.workspaceId, 'workspaceId');

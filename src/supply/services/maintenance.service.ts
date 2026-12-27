@@ -30,6 +30,22 @@ export const planBody = z.object({
   vendorId: optUuid,
   checklist: z.array(z.object({ label: z.string().trim().min(1).max(200) })).max(100).default([]),
   isActive: z.boolean().default(true),
+  meterId: optUuid,
+  meterInterval: z.coerce.number().positive().nullable().optional(),
+});
+
+export const meterBody = z.object({
+  assetId: uuid,
+  name: z.string().trim().min(2).max(120),
+  unit: z.string().trim().min(1).max(40).default('units'),
+  warnAt: z.coerce.number().nullable().optional(),
+  criticalAt: z.coerce.number().nullable().optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const meterReadingBody = z.object({
+  value: z.coerce.number(),
+  note: optText(400),
 });
 
 export const orderBody = z.object({
@@ -86,8 +102,11 @@ export class MaintenanceService {
       return tx.query(
         `SELECT p.id, p.asset_id AS "assetId", a.asset_tag AS "assetTag", a.name AS "assetName", p.name, p.interval_days AS "intervalDays",
                 p.next_due_on::text AS "nextDueOn", p.last_done_on::text AS "lastDoneOn", p.vendor_id AS "vendorId", v.name AS "vendorName", p.checklist, p.is_active AS "isActive",
-                (p.next_due_on < CURRENT_DATE) AS overdue
+                p.meter_id AS "meterId", p.meter_interval::float AS "meterInterval", p.last_done_reading::float AS "lastDoneReading",
+                m.name AS "meterName", m.current_value::float AS "meterValue",
+                (p.next_due_on < CURRENT_DATE OR (p.meter_id IS NOT NULL AND p.meter_interval IS NOT NULL AND m.current_value - coalesce(p.last_done_reading, 0) >= p.meter_interval)) AS overdue
            FROM scm_maintenance_plans p JOIN peo_assets a ON a.id = p.asset_id LEFT JOIN scm_vendors v ON v.id = p.vendor_id
+           LEFT JOIN scm_asset_meters m ON m.id = p.meter_id
           WHERE p.workspace_id = $1 AND ($2::uuid IS NULL OR p.asset_id = $2) ORDER BY p.is_active DESC, p.next_due_on`,
         [workspaceId, assetId ?? null],
       );
@@ -103,17 +122,18 @@ export class MaintenanceService {
       if (asset[0].status === 'disposed') throw new ConflictError('ASSET_DISPOSED', 'Disposed assets cannot be maintained');
       if (id) {
         const rows = await tx.query(
-          `UPDATE scm_maintenance_plans SET asset_id = $3, name = $4, interval_days = $5, next_due_on = $6, vendor_id = $7, checklist = $8, is_active = $9, updated_at = now()
+          `UPDATE scm_maintenance_plans SET asset_id = $3, name = $4, interval_days = $5, next_due_on = $6, vendor_id = $7, checklist = $8, is_active = $9,
+                  meter_id = $10, meter_interval = $11, updated_at = now()
             WHERE id = $1 AND workspace_id = $2 RETURNING id`,
-          [id, workspaceId, input.assetId, input.name, input.intervalDays, input.nextDueOn, input.vendorId ?? null, json(input.checklist), input.isActive],
+          [id, workspaceId, input.assetId, input.name, input.intervalDays, input.nextDueOn, input.vendorId ?? null, json(input.checklist), input.isActive, input.meterId ?? null, input.meterInterval ?? null],
         );
         if (rows.length === 0) throw new NotFoundError('Maintenance plan', id);
       } else {
         id = randomUUID();
         await tx.query(
-          `INSERT INTO scm_maintenance_plans (id, workspace_id, asset_id, name, interval_days, next_due_on, vendor_id, checklist, is_active, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [id, workspaceId, input.assetId, input.name, input.intervalDays, input.nextDueOn, input.vendorId ?? null, json(input.checklist), input.isActive, actor.userId],
+          `INSERT INTO scm_maintenance_plans (id, workspace_id, asset_id, name, interval_days, next_due_on, vendor_id, checklist, is_active, created_by, meter_id, meter_interval)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [id, workspaceId, input.assetId, input.name, input.intervalDays, input.nextDueOn, input.vendorId ?? null, json(input.checklist), input.isActive, actor.userId, input.meterId ?? null, input.meterInterval ?? null],
         );
       }
       await auditOf(tx, scope, 'maintenance_plan', id, 'saved', input, input.name);
@@ -343,7 +363,12 @@ export class MaintenanceService {
         await tx.query(`UPDATE peo_assets SET condition = $2, updated_at = now() WHERE id = $1`, [o.assetId, input.assetCondition]);
       }
       if (o.planId) {
-        await tx.query(`UPDATE scm_maintenance_plans SET last_done_on = CURRENT_DATE, next_due_on = CURRENT_DATE + interval_days, updated_at = now() WHERE id = $1`, [o.planId]);
+        await tx.query(
+          `UPDATE scm_maintenance_plans SET last_done_on = CURRENT_DATE, next_due_on = CURRENT_DATE + interval_days,
+                  last_done_reading = coalesce((SELECT current_value FROM scm_asset_meters WHERE id = scm_maintenance_plans.meter_id), last_done_reading),
+                  updated_at = now() WHERE id = $1`,
+          [o.planId],
+        );
       }
       if (o.incidentId) {
         await tx.query(`UPDATE scm_asset_incidents SET status = 'resolved', resolution = coalesce(resolution, $2), resolved_by = $3, resolved_at = now(), updated_at = now() WHERE id = $1 AND status IN ('open','in_progress')`, [o.incidentId, input.resolution, actor.userId]);
@@ -374,7 +399,12 @@ export class MaintenanceService {
       const plans = await tx.query<{ id: string; assetId: string; name: string; vendorId: string | null; nextDueOn: string; assetTag: string; organizationId: string; createdBy: string | null }>(
         `SELECT p.id, p.asset_id AS "assetId", p.created_by AS "createdBy", p.name, p.vendor_id AS "vendorId", p.next_due_on::text AS "nextDueOn", a.asset_tag AS "assetTag", w.organization_id AS "organizationId"
            FROM scm_maintenance_plans p JOIN peo_assets a ON a.id = p.asset_id JOIN core_workspaces w ON w.id = p.workspace_id
-          WHERE p.workspace_id = $1 AND p.is_active AND p.next_due_on <= CURRENT_DATE + $3::int AND a.status NOT IN ('disposed','lost','pending_disposal')
+           LEFT JOIN scm_asset_meters m ON m.id = p.meter_id
+          WHERE p.workspace_id = $1 AND p.is_active AND a.status NOT IN ('disposed','lost','pending_disposal')
+            AND (
+              p.next_due_on <= CURRENT_DATE + $3::int
+              OR (p.meter_id IS NOT NULL AND p.meter_interval IS NOT NULL AND m.current_value - coalesce(p.last_done_reading, 0) >= p.meter_interval)
+            )
             AND NOT EXISTS (SELECT 1 FROM scm_maintenance_orders o WHERE o.plan_id = p.id AND o.status = ANY($2::text[]))
           FOR UPDATE OF p SKIP LOCKED LIMIT 200`,
         [workspaceId, OPEN, daysAhead],
@@ -402,6 +432,103 @@ export class MaintenanceService {
         made += 1;
       }
       return made;
+    });
+  }
+
+  async meters(actor: Actor, workspaceId: string, assetId?: string) {
+    return this.ctx.sql.read(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId);
+      this.ctx.access.requireAny(scope, [S.maintenance]);
+      return tx.query(
+        `SELECT m.id, m.asset_id AS "assetId", a.asset_tag AS "assetTag", a.name AS "assetName", m.name, m.unit,
+                m.current_value::float AS "currentValue", m.warn_at::float AS "warnAt", m.critical_at::float AS "criticalAt",
+                m.last_read_at AS "lastReadAt", m.is_active AS "isActive",
+                CASE
+                  WHEN m.critical_at IS NOT NULL AND m.current_value >= m.critical_at THEN 'critical'
+                  WHEN m.warn_at IS NOT NULL AND m.current_value >= m.warn_at THEN 'warn'
+                  ELSE 'ok' END AS condition
+           FROM scm_asset_meters m JOIN peo_assets a ON a.id = m.asset_id
+          WHERE m.workspace_id = $1 AND ($2::uuid IS NULL OR m.asset_id = $2)
+          ORDER BY a.asset_tag, m.name`,
+        [workspaceId, assetId ?? null],
+      );
+    });
+  }
+
+  async saveMeter(actor: Actor, workspaceId: string, id: string | null, input: z.infer<typeof meterBody>) {
+    return this.ctx.sql.run(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId);
+      this.ctx.access.require(scope, S.maintenance, AccessLevel.WRITE);
+      const asset = await tx.query(`SELECT 1 FROM peo_assets WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`, [input.assetId, workspaceId]);
+      if (!asset.length) throw new ValidationError({ assetId: 'Unknown asset' });
+      if (input.warnAt != null && input.criticalAt != null && input.warnAt > input.criticalAt) {
+        throw new ValidationError({ warnAt: 'Warning threshold must be at or below the critical threshold' });
+      }
+      if (id) {
+        const rows = await tx.query(
+          `UPDATE scm_asset_meters SET asset_id = $3, name = $4, unit = $5, warn_at = $6, critical_at = $7, is_active = $8, updated_at = now()
+            WHERE id = $1 AND workspace_id = $2 RETURNING id`,
+          [id, workspaceId, input.assetId, input.name, input.unit, input.warnAt ?? null, input.criticalAt ?? null, input.isActive],
+        );
+        if (!rows.length) throw new NotFoundError('Meter', id);
+      } else {
+        id = randomUUID();
+        await tx.query(
+          `INSERT INTO scm_asset_meters (id, workspace_id, asset_id, name, unit, warn_at, critical_at, is_active, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [id, workspaceId, input.assetId, input.name, input.unit, input.warnAt ?? null, input.criticalAt ?? null, input.isActive, actor.userId],
+        );
+      }
+      await auditOf(tx, scope, 'asset_meter', id, 'saved', input, input.name);
+      return { id };
+    });
+  }
+
+  async recordReading(actor: Actor, workspaceId: string, meterId: string, input: z.infer<typeof meterReadingBody>) {
+    return this.ctx.sql.run(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId);
+      this.ctx.access.require(scope, S.maintenance, AccessLevel.WRITE);
+      const meters = await tx.query<{ id: string; assetId: string; name: string; criticalAt: number | null; assetTag: string }>(
+        `SELECT m.id, m.asset_id AS "assetId", m.name, m.critical_at::float AS "criticalAt", a.asset_tag AS "assetTag"
+           FROM scm_asset_meters m JOIN peo_assets a ON a.id = m.asset_id
+          WHERE m.id = $1 AND m.workspace_id = $2 AND m.is_active FOR UPDATE OF m`,
+        [meterId, workspaceId],
+      );
+      const meter = meters[0];
+      if (!meter) throw new NotFoundError('Meter', meterId);
+      const readingId = randomUUID();
+      await tx.query(
+        `INSERT INTO scm_asset_meter_readings (id, workspace_id, meter_id, asset_id, value, recorded_by, note) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [readingId, workspaceId, meterId, meter.assetId, input.value, actor.userId, input.note ?? null],
+      );
+      await tx.query(`UPDATE scm_asset_meters SET current_value = $2, last_read_at = now(), updated_at = now() WHERE id = $1`, [meterId, input.value]);
+      await this.event(tx, workspaceId, meter.assetId, 'meter_reading', actor.userId, `${meter.name}: ${input.value}`, { meterId, value: input.value });
+      let opened: { id: string; number: string } | null = null;
+      if (meter.criticalAt != null && input.value >= meter.criticalAt) {
+        const open = await tx.query(`SELECT 1 FROM scm_maintenance_orders WHERE workspace_id = $1 AND asset_id = $2 AND status = ANY($3::text[]) LIMIT 1`, [workspaceId, meter.assetId, OPEN]);
+        if (!open.length) {
+          opened = await this.createTx(tx, scope, {
+            assetId: meter.assetId, kind: 'corrective', priority: 'urgent', title: `${meter.assetTag} ${meter.name} critical`,
+            description: `Meter ${meter.name} reached ${input.value} (critical ${meter.criticalAt}).`, providerType: 'internal',
+            estimateAmount: 0, warrantyClaim: false, technicianEmployeeId: null, vendorId: null, planId: null,
+            scheduledFor: null, dueBy: null, warrantyClaimRef: null,
+          }, null);
+        }
+      }
+      await auditOf(tx, scope, 'asset_meter', meterId, 'reading', { ...input, opened }, meter.name);
+      return { id: readingId, value: input.value, condition: meter.criticalAt != null && input.value >= meter.criticalAt ? 'critical' : 'ok', maintenance: opened };
+    });
+  }
+
+  async meterReadings(actor: Actor, workspaceId: string, meterId: string) {
+    return this.ctx.sql.read(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId);
+      this.ctx.access.requireAny(scope, [S.maintenance]);
+      return tx.query(
+        `SELECT id, value::float AS value, recorded_at AS "recordedAt", note FROM scm_asset_meter_readings
+          WHERE workspace_id = $1 AND meter_id = $2 ORDER BY recorded_at DESC LIMIT 50`,
+        [workspaceId, meterId],
+      );
     });
   }
 

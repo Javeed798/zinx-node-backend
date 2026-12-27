@@ -99,6 +99,7 @@ export type LeadFormRow = {
   publicToken: string;
   enabled: boolean;
   defaultSource: string | null;
+  fields: Array<{ key: string; label: string; type: 'text' | 'textarea'; required: boolean }>;
   createdAt: string;
   updatedAt: string;
 };
@@ -809,6 +810,7 @@ function toLeadFormRow(row: CrmLeadFormRecord): LeadFormRow {
     publicToken: row.publicToken,
     enabled: row.enabled,
     defaultSource: row.defaultSource,
+    fields: Array.isArray(row.fields) ? row.fields : [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   } as unknown as LeadFormRow;
@@ -859,8 +861,8 @@ export class CrmLeadFormRepository {
 
   async insert(sql: SqlExecutor, row: Record<string, unknown>): Promise<void> {
     await sql.query(
-      `INSERT INTO crm_lead_forms (id, workspace_id, name, slug, public_token, enabled, default_source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      `INSERT INTO crm_lead_forms (id, workspace_id, name, slug, public_token, enabled, default_source, fields)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
       [
         row.id,
         row.workspaceId,
@@ -869,8 +871,17 @@ export class CrmLeadFormRepository {
         row.publicToken,
         row.enabled ?? true,
         row.defaultSource ?? null,
+        JSON.stringify(row.fields ?? []),
       ],
     );
+  }
+
+  async updateFields(sql: SqlExecutor, workspaceId: string, formId: string, fields: unknown): Promise<void> {
+    await sql.query(`UPDATE crm_lead_forms SET fields = $3::jsonb, updated_at = now() WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`, [
+      workspaceId,
+      formId,
+      JSON.stringify(fields ?? []),
+    ]);
   }
 }
 

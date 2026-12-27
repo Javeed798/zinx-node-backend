@@ -100,6 +100,37 @@ export function openDate(date: string, lockDate: string | null): string {
   return lockDate && date <= lockDate ? addDaysIso(lockDate, 1) : date;
 }
 
+/**
+ * When budget control is set to block, an expense account with a primary budget
+ * cannot be posted past that budget. Accounts with no budget are left alone.
+ */
+export async function assertBudgetControl(tx: SqlExecutor, workspaceId: string, lines: readonly { accountId: string; debit: number; credit: number }[]): Promise<void> {
+  const [mode] = await tx.query<{ mode: string }>(
+    `SELECT budget_control_mode AS mode FROM fin_control_settings WHERE workspace_id = $1`,
+    [workspaceId],
+  );
+  if (mode?.mode !== 'block') return;
+  const proposed = new Map<string, number>();
+  for (const line of lines) proposed.set(line.accountId, money((proposed.get(line.accountId) ?? 0) + line.debit - line.credit));
+  const rows = await tx.query<{ id: string; code: string; budget: number; actual: number }>(
+    `SELECT a.id, a.code,
+            coalesce((SELECT sum(c.amount) FROM fin_plan_lines c JOIN fin_plans p ON p.id = c.plan_id
+                       WHERE p.workspace_id = $1 AND p.is_primary AND c.account_id = a.id), 0)::float AS budget,
+            coalesce((SELECT sum(l.debit - l.credit) FROM fin_journal_lines l
+                       JOIN fin_journal_entries e ON e.id = l.entry_id AND e.status <> 'draft'
+                      WHERE l.account_id = a.id), 0)::float AS actual
+       FROM fin_accounts a
+      WHERE a.workspace_id = $1 AND a.account_type = 'expense' AND a.id = ANY($2::uuid[])`,
+    [workspaceId, [...proposed.keys()]],
+  );
+  for (const row of rows) {
+    const next = money(row.actual + (proposed.get(row.id) ?? 0));
+    if (row.budget > 0 && next > row.budget + 0.009) {
+      throw new DomainError('FIN_BUDGET_BLOCK', `Account ${row.code} would exceed its budget of ${row.budget}`, { accountId: row.id, budget: row.budget, projected: next });
+    }
+  }
+}
+
 export async function assertAccounts(tx: SqlExecutor, workspaceId: string, lines: readonly JournalLineInput[]): Promise<void> {
   const ids = [...new Set(lines.map((l) => l.accountId))];
   const rows = await tx.query<{ id: string; isActive: boolean }>(

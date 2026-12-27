@@ -11,6 +11,7 @@ import {
 } from './automation-expressions.js';
 import { isAppNode, runAppNode } from './automation-app-connectors.js';
 import { isExtendedNode, runExtendedNode, type ExtendedNodeDeps } from './automation-extended-nodes.js';
+import { applyHttpCredential } from './automation-oauth.js';
 import { runPostgresQuery, type PostgresCred } from './automation-external-db.js';
 import { sendSmtpMail, smtpCredFromSecret } from './automation-email.js';
 import { slackIncomingWebhookPost, slackWebhookFromSecret } from './automation-slack.js';
@@ -689,12 +690,7 @@ async function runNodeStep(
     const headers = resolveHeaderMap(node.data?.headers, ctx.json);
     const credId = typeof node.data?.credentialId === 'string' ? node.data.credentialId : null;
     if (credId && deps.resolveCredential) {
-      const cred = await deps.resolveCredential(credId);
-      if (cred?.type === 'apiKey' && typeof cred.headerName === 'string' && typeof cred.apiKey === 'string') {
-        headers[cred.headerName] = cred.apiKey;
-      } else if (cred?.type === 'basic' && typeof cred.username === 'string' && typeof cred.password === 'string') {
-        headers.Authorization = `Basic ${Buffer.from(`${cred.username}:${cred.password}`).toString('base64')}`;
-      }
+      await applyHttpCredential(headers, await deps.resolveCredential(credId));
     }
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(30_000) };
     if (method !== 'GET' && method !== 'HEAD' && node.data?.body !== undefined) {
@@ -948,7 +944,8 @@ async function runNodeStep(
     type === 'human.approval' ||
     type === 'human.telegramApproval' ||
     type === 'human.emailApproval' ||
-    type === 'human.slackApproval'
+    type === 'human.slackApproval' ||
+    type === 'human.waitCallback'
   ) {
     const channel =
       type === 'human.telegramApproval'
@@ -957,9 +954,20 @@ async function runNodeStep(
           ? 'email'
           : type === 'human.slackApproval'
             ? 'slack'
-            : 'inbox';
-    const prompt = strField(ctx, node, 'prompt', 'Please approve or reject this workflow item.');
+            : type === 'human.waitCallback'
+              ? 'callback'
+              : 'inbox';
+    const prompt = strField(
+      ctx,
+      node,
+      'prompt',
+      type === 'human.waitCallback' ? 'Waiting for an external callback.' : 'Please approve or reject this workflow item.',
+    );
     const testDecision = String(node.data?.simulatedDecision ?? 'wait');
+    if (type === 'human.waitCallback' && mode === 'manual' && testDecision === 'continue') {
+      ctx = { items: [{ callback: ctx.json, resumedAt: new Date().toISOString() }], json: { ...ctx.json, callback: ctx.json } };
+      return { ctx, handle: null };
+    }
     if (mode === 'manual' && (testDecision === 'approved' || testDecision === 'rejected')) {
       const approved = testDecision === 'approved';
       ctx = {

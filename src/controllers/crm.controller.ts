@@ -18,6 +18,7 @@ import {
   createDealBodySchema,
   createLeadBodySchema,
   createLeadFormBodySchema,
+  updateLeadFormBodySchema,
   createProductBodySchema,
   createQuoteBodySchema,
   crmActivityListQuerySchema,
@@ -459,6 +460,12 @@ export class CrmController extends BaseController {
     const parsed = createLeadFormBodySchema.safeParse(req.body);
     if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
     this.created(res, await this.crm.createLeadForm(actorOf(req), this.workspace(req), parsed.data));
+  };
+
+  updateLeadForm = async (req: Request, res: Response): Promise<void> => {
+    const parsed = updateLeadFormBodySchema.safeParse(req.body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    this.ok(res, await this.crm.updateLeadForm(actorOf(req), this.workspace(req), parseUuidParam(req.params.formId, 'formId'), parsed.data));
   };
 
   contactSummary = async (req: Request, res: Response): Promise<void> => {

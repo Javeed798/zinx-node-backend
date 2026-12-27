@@ -6,6 +6,7 @@ import {
   copilotDraftBodySchema,
   createCredentialBodySchema,
   createDataTableBodySchema,
+  dataTableRowBodySchema,
   createFolderBodySchema,
   createTagBodySchema,
   createWorkflowBodySchema,
@@ -131,7 +132,7 @@ export class AutomationController extends BaseController {
   };
 
   templates = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.automations.templates(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.automations.templates(actorOf(req), this.workspace(req), req.query));
   };
 
   copilotDraft = async (req: Request, res: Response): Promise<void> => {
@@ -183,13 +184,87 @@ export class AutomationController extends BaseController {
   };
 
   listDataTables = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.automations.listDataTables(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.automations.listDataTables(actorOf(req), this.workspace(req), req.query));
   };
 
   createDataTable = async (req: Request, res: Response): Promise<void> => {
     const parsed = createDataTableBodySchema.safeParse(req.body);
     if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
     this.ok(res, await this.automations.createDataTable(actorOf(req), this.workspace(req), parsed.data.name));
+  };
+
+  renameDataTable = async (req: Request, res: Response): Promise<void> => {
+    const parsed = createDataTableBodySchema.safeParse(req.body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    this.ok(
+      res,
+      await this.automations.renameDataTable(
+        actorOf(req),
+        this.workspace(req),
+        parseUuidParam(req.params.tableId, 'tableId'),
+        parsed.data.name,
+      ),
+    );
+  };
+
+  deleteDataTable = async (req: Request, res: Response): Promise<void> => {
+    await this.automations.deleteDataTable(actorOf(req), this.workspace(req), parseUuidParam(req.params.tableId, 'tableId'));
+    this.noContent(res);
+  };
+
+  listDataTableRows = async (req: Request, res: Response): Promise<void> => {
+    const paged = req.query.page !== undefined && req.query.page !== '' ? readPage(req.query) : null;
+    const limit = paged ? paged.pageSize : Math.min(200, Math.max(1, Number(req.query.limit ?? 50) || 50));
+    const offset = paged ? paged.offset : Math.max(0, Number(req.query.offset ?? 0) || 0);
+    this.ok(
+      res,
+      await this.automations.listDataTableRows(
+        actorOf(req),
+        this.workspace(req),
+        parseUuidParam(req.params.tableId, 'tableId'),
+        limit,
+        offset,
+      ),
+    );
+  };
+
+  insertDataTableRow = async (req: Request, res: Response): Promise<void> => {
+    const parsed = dataTableRowBodySchema.safeParse(req.body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    this.ok(
+      res,
+      await this.automations.insertDataTableRow(
+        actorOf(req),
+        this.workspace(req),
+        parseUuidParam(req.params.tableId, 'tableId'),
+        parsed.data,
+      ),
+    );
+  };
+
+  updateDataTableRow = async (req: Request, res: Response): Promise<void> => {
+    const parsed = dataTableRowBodySchema.safeParse(req.body);
+    if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));
+    this.ok(
+      res,
+      await this.automations.updateDataTableRow(
+        actorOf(req),
+        this.workspace(req),
+        parseUuidParam(req.params.tableId, 'tableId'),
+        parseUuidParam(req.params.rowId, 'rowId'),
+        parsed.data,
+      ),
+    );
+  };
+
+  deleteDataTableRow = async (req: Request, res: Response): Promise<void> => {
+    await this.automations.deleteDataTableRow(
+      actorOf(req),
+      this.workspace(req),
+      parseUuidParam(req.params.tableId, 'tableId'),
+      parseUuidParam(req.params.rowId, 'rowId'),
+    );
+    this.noContent(res);
   };
 
   retryExecution = async (req: Request, res: Response): Promise<void> => {
@@ -204,7 +279,7 @@ export class AutomationController extends BaseController {
   };
 
   listCredentials = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.automations.listCredentials(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.automations.listCredentials(actorOf(req), this.workspace(req), req.query));
   };
 
   createCredential = async (req: Request, res: Response): Promise<void> => {
@@ -237,7 +312,7 @@ export class AutomationController extends BaseController {
   };
 
   listApprovals = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.automations.listPendingApprovals(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.automations.listPendingApprovals(actorOf(req), this.workspace(req), req.query));
   };
 
   approvalLinkDecision = async (req: Request, res: Response): Promise<void> => {

@@ -406,15 +406,15 @@ export const SYSTEM_ROLE_CATALOG: readonly SystemRoleDefinition[] = [
   {
     slug: 'guest',
     name: 'Guest',
-    description: 'View-only visitor in Work',
+    description: 'External collaborator on invited Work projects',
     grantPrefixes: ['work'],
-    grantLevel: AccessLevel.READ,
-    denyPrefixes: [...PLATFORM_DENY, 'work.project-accounting'],
+    grantLevel: AccessLevel.UPDATE,
+    denyPrefixes: [...PLATFORM_DENY, 'work.project-accounting', 'work.invitations', 'work.automations'],
     grantBands: [
       {
         prefixes: ['work'],
-        level: AccessLevel.READ,
-        denyPrefixes: ['work.invitations'],
+        level: AccessLevel.UPDATE,
+        denyPrefixes: ['work.invitations', 'work.project-accounting', 'work.automations'],
       },
     ],
   },

@@ -29,6 +29,8 @@ import { ProbationRoutes } from '../routes/people/extended/probation.routes.js';
 import { PromotionRoutes } from '../routes/people/extended/promotion.routes.js';
 import { TransferRoutes } from '../routes/people/extended/transfer.routes.js';
 import { FinanceRoutes } from '../routes/people/finance.routes.js';
+import { FinanceAccess } from '../finance/access.js';
+import { CaptureService } from '../finance/services/capture.service.js';
 import { PerformanceRoutes } from '../routes/people/performance.routes.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import { CandidateService } from '../services/people/extended/candidate.service.js';
@@ -96,6 +98,7 @@ export function createExtendedModule(deps: ExtendedDeps): PeopleExtendedModule {
   const payroll = new PayrollService(sql, extended);
   const benefits = new BenefitService(sql, extended);
   const expenses = new ExpenseService(sql, extended);
+  const captures = new CaptureService(sql, new FinanceAccess(access, sql), access);
 
   const contracts = new ContractService(sql, extended);
   const assets = new AssetService(sql, extended);
@@ -123,7 +126,7 @@ export function createExtendedModule(deps: ExtendedDeps): PeopleExtendedModule {
       new CompensationController(compensation),
       new PayrollController(payroll),
       new BenefitController(benefits),
-      new ExpenseController(expenses),
+      new ExpenseController(expenses, captures),
       permit,
     ).router,
     new ExtendedOpsRoutes(

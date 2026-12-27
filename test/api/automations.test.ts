@@ -219,5 +219,135 @@ describe('folders, tags and data tables', () => {
     const created = await h.as(h.admin).post(auto('/data-tables'), { name: 'E2E Table' });
     expect(created.status).toBe(200);
     expect(JSON.stringify((await h.as(h.admin).get(auto('/data-tables'))).body)).toContain('E2E Table');
+    const tableId = created.body.id as string;
+    const row = await h.as(h.admin).post(auto(`/data-tables/${tableId}/rows`), { data: { email: 'ada@example.com' } });
+    expect(row.status).toBe(200);
+    const listed = await h.as(h.admin).get(auto(`/data-tables/${tableId}/rows`));
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.body)).toContain('ada@example.com');
+    expect((await h.as(h.admin).patch(auto(`/data-tables/${tableId}/rows/${row.body.id}`), { data: { email: 'grace@example.com' } })).status).toBe(200);
+    expect((await h.as(h.admin).delete(auto(`/data-tables/${tableId}/rows/${row.body.id}`))).status).toBe(204);
+  });
+});
+
+describe('operations wave', () => {
+  it('exposes environments, map, snippets, alerts, connectors, keys and reliability', async () => {
+    for (const path of ['/ops', '/environments', '/map', '/snippets', '/alerts', '/connectors', '/api-keys', '/dead-letters', '/publish-requests']) {
+      const res = await h.as(h.admin).get(auto(path));
+      expect(res.status, path).toBe(200);
+    }
+  });
+
+  it('saves reliability settings and a snippet', async () => {
+    const saved = await h.as(h.admin).put(auto('/ops'), { maxConcurrentRuns: 12, slaMinutes: 20, useProductionGraph: false });
+    expect(saved.status).toBe(200);
+    expect(saved.body.maxConcurrentRuns).toBe(12);
+
+    const snippet = await h.as(h.admin).post(auto('/snippets'), {
+      name: 'Notify ops',
+      graph: { nodes: [{ id: 'n1' }], edges: [] },
+    });
+    expect(snippet.status).toBe(201);
+    expect(JSON.stringify((await h.as(h.admin).get(auto('/snippets'))).body)).toContain('Notify ops');
+  });
+
+  it('creates an API key and lists MCP tools', async () => {
+    const created = await h.as(h.admin).post(auto('/api-keys'), { name: 'E2E MCP', scopes: ['invoke', 'mcp'] });
+    expect(created.status).toBe(201);
+    expect(created.body.token).toMatch(/^hqn_/);
+
+    const listed = await h.anon.post(auto('/mcp'), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, {
+      authorization: `Bearer ${created.body.token}`,
+    });
+    expect(listed.status).toBe(200);
+    expect(listed.body.result.tools).toEqual(expect.any(Array));
+  });
+
+  it('promotes a workflow into production', async () => {
+    const wf = await createWorkflow();
+    const envs = await h.as(h.admin).get(auto('/environments'));
+    expect(envs.status).toBe(200);
+    const production = (envs.body.items as { id: string; isProduction: boolean }[]).find((e) => e.isProduction);
+    expect(production).toBeDefined();
+    const promoted = await h.as(h.admin).post(auto('/environments/promote'), {
+      workflowId: wf.id,
+      environmentId: production!.id,
+      comment: 'e2e',
+    });
+    expect(promoted.status).toBe(201);
+  });
+
+  it('rejects a webhook when a guard header is required', async () => {
+    const wf = await createWorkflow({ graph: webhookGraph });
+    const active = await activate(wf.id);
+    const guard = await h.as(h.admin).put(auto(`/workflows/${wf.id}/guard`), {
+      headerName: 'X-Hook-Secret',
+      headerValue: 'expected',
+    });
+    expect(guard.status).toBe(200);
+    expect((await h.anon.post(auto(`/hooks/${active.webhookToken}`), { event: 'nope' })).status).toBe(403);
+  });
+});
+
+describe('scale wave', () => {
+  it('exposes queue and insights bottlenecks', async () => {
+    expect((await h.as(h.admin).get(auto('/queue'))).status).toBe(200);
+    const insights = await h.as(h.admin).get(auto('/insights?days=7'));
+    expect(insights.status).toBe(200);
+    expect(insights.body.slowestNodes).toEqual(expect.any(Array));
+  });
+
+  it('creates an evaluation dataset and scores a case', async () => {
+    const wf = await createWorkflow({
+      graph: {
+        nodes: [
+          { id: 'start', type: 'trigger.manual', position: { x: 0, y: 0 }, data: { nodeType: 'trigger.manual' } },
+          { id: 'set', type: 'action.set', position: { x: 200, y: 0 }, data: { nodeType: 'action.set', fields: { ok: true } } },
+        ],
+        edges: [{ id: 'e1', source: 'start', target: 'set' }],
+      },
+    });
+    const dataset = await h.as(h.admin).post(auto(`/workflows/${wf.id}/evaluations`), { name: 'Happy path' });
+    expect(dataset.status).toBe(201);
+    const added = await h.as(h.admin).post(auto(`/evaluations/${dataset.body.id}/cases`), {
+      name: 'sets ok',
+      triggerData: { email: 'ada@example.com' },
+      expected: { ok: true },
+    });
+    expect(added.status).toBe(201);
+    const ran = await h.as(h.admin).post(auto(`/evaluations/${dataset.body.id}/run`), {});
+    expect(ran.status).toBe(200);
+    expect(ran.body.passed).toBe(1);
+    expect((await h.as(h.admin).get(auto(`/workflows/${wf.id}/evaluations`))).status).toBe(200);
+  });
+
+  it('queues a manual run and drains it', async () => {
+    const wf = await createWorkflow({
+      graph: {
+        nodes: [{ id: 'start', type: 'trigger.manual', position: { x: 0, y: 0 }, data: { nodeType: 'trigger.manual' } }],
+        edges: [],
+      },
+    });
+    const queued = await h.as(h.admin).post(auto(`/workflows/${wf.id}/execute`), { triggerData: { ping: true }, queue: true });
+    expect(queued.status).toBe(200);
+    expect(['queued', 'running', 'success']).toContain(queued.body.status);
+    const drained = await h.as(h.admin).post(auto('/queue/drain'), {});
+    expect(drained.status).toBe(200);
+    const execution = await h.as(h.admin).get(auto(`/executions/${queued.body.id}`));
+    expect(execution.status).toBe(200);
+    expect(execution.body.status).not.toBe('queued');
+  });
+
+  it('stores an OAuth2 credential', async () => {
+    const created = await h.as(h.admin).post(auto('/credentials'), {
+      name: 'E2E OAuth',
+      type: 'oauth2',
+      accessToken: 'tok_test',
+      tokenUrl: 'https://example.com/oauth/token',
+    });
+    expect(created.status).toBe(201);
+    const tested = await h.as(h.admin).post(auto(`/credentials/${created.body.id}/test`), {});
+    expect(tested.status).toBe(200);
+    expect(tested.body.ok).toBe(true);
   });
 });

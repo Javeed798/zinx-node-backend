@@ -24,7 +24,7 @@ import {
   returnBody,
   seatBody,
 } from '../services/asset.service.js';
-import { completeOrderBody, type MaintenanceService, orderBody, partBody, planBody } from '../services/maintenance.service.js';
+import { completeOrderBody, type MaintenanceService, meterBody, meterReadingBody, orderBody, partBody, planBody } from '../services/maintenance.service.js';
 import { clientMeta, optionalReasonBody, pageQuery, parse, reasonBody, type RouteKit } from './kit.js';
 
 const S = SUPPLY_SLUGS;
@@ -126,4 +126,10 @@ export function mountAssetRoutes(
   r.post('/maintenance/:id/parts', gate(S.maintenance, W), async (req, res) => res.json(await maintenance.issuePart(actor(req), ws(req), id(req), parse(partBody, req.body))));
   r.post('/maintenance/:id/complete', gate(S.maintenance, W), async (req, res) => res.json(await maintenance.complete(actor(req), ws(req), id(req), parse(completeOrderBody, req.body))));
   r.post('/maintenance/:id/cancel', gate(S.maintenance, W), async (req, res) => res.json(await maintenance.cancel(actor(req), ws(req), id(req), reason(req.body))));
+
+  r.get('/meters', gate(S.maintenance, R), async (req, res) => res.json(await maintenance.meters(actor(req), ws(req), parse(assetIdQuery, req.query).assetId)));
+  r.post('/meters', gate(S.maintenance, W), async (req, res) => res.status(201).json(await maintenance.saveMeter(actor(req), ws(req), null, parse(meterBody, req.body))));
+  r.put('/meters/:id', gate(S.maintenance, U), async (req, res) => res.json(await maintenance.saveMeter(actor(req), ws(req), id(req), parse(meterBody, req.body))));
+  r.get('/meters/:id/readings', gate(S.maintenance, R), async (req, res) => res.json(await maintenance.meterReadings(actor(req), ws(req), id(req))));
+  r.post('/meters/:id/readings', gate(S.maintenance, W), async (req, res) => res.status(201).json(await maintenance.recordReading(actor(req), ws(req), id(req), parse(meterReadingBody, req.body))));
 }

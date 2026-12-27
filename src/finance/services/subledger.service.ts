@@ -72,7 +72,8 @@ const RULES: readonly Rule[] = [
     label: 'Payments received',
     table: 'sls_payments',
     from: `sls_payments x JOIN crm_invoices v ON v.id = x.invoice_id LEFT JOIN crm_companies c ON c.id = x.company_id
-           WHERE x.workspace_id = $1 AND x.status = 'recorded' AND x.method <> 'credit_note'`,
+           WHERE x.workspace_id = $1 AND x.status = 'recorded' AND x.method <> 'credit_note'
+             AND coalesce(x.reference, '') NOT LIKE 'CA-%'`,
     columns: `x.number || ' / ' || v.invoice_number AS ref, x.received_on::text AS date, x.amount::float AS amount, 0::float AS tax,
               x.method AS kind, c.name AS party`,
     // Credit-note settlements move no cash; the credit note entry already reduced AR.

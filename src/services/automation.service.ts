@@ -8,6 +8,7 @@ import type {
   CreateWorkflowBody,
   ExecuteWorkflowBody,
   UpdateCredentialBody,
+  DataTableRowBody,
   UpdateFolderBody,
   UpdateTagBody,
   UpdateWorkflowBody,
@@ -17,6 +18,7 @@ import { AUTOMATION_TEMPLATES } from '../catalog/automation-templates.js';
 import { AuthorizationError } from '../errors/authorization-error.js';
 import { DomainError } from '../errors/domain-error.js';
 import { NotFoundError } from '../errors/not-found-error.js';
+import { pageFields, queryText, requestedPage, type ListQuery } from '../http/list-page.js';
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
@@ -74,6 +76,8 @@ const MAX_SUBWORKFLOW_DEPTH = 5;
 import type { WorkspaceProductService } from './workspace-product.service.js';
 import type { Actor } from '../types/actor.js';
 import type { AutomationOpsService, WebhookInvokeMeta } from './automation-ops.service.js';
+import type { AutomationScaleService } from './automation-scale.service.js';
+import { oauthAccessToken } from './automation-oauth.js';
 import { redactValue } from './automation-redact.js';
 
 const DEFAULT_GRAPH: WorkflowGraph = {
@@ -99,9 +103,14 @@ export class AutomationService {
   private readonly variableRepo = new AutomationVariableRepository();
   private readonly auditRepo = new AutomationAuditRepository();
   private ops: AutomationOpsService | null = null;
+  private scale: AutomationScaleService | null = null;
 
   bindOps(ops: AutomationOpsService) {
     this.ops = ops;
+  }
+
+  bindScale(scale: AutomationScaleService) {
+    this.scale = scale;
   }
 
   constructor(
@@ -242,6 +251,17 @@ export class AutomationService {
 
   async executeWorkflow(actor: Actor, workspaceId: string, workflowId: string, body: ExecuteWorkflowBody) {
     const workflow = await this.getWorkflow(actor, workspaceId, workflowId);
+    const asyncRuns = this.ops ? (await this.ops.settingsInternal(workspaceId)).asyncRuns : false;
+    if ((body.queue || asyncRuns) && !body.nodeId) {
+      return this.enqueueWorkflow({
+        workspaceId,
+        workflowId,
+        graph: workflow.graph as WorkflowGraph,
+        mode: 'manual',
+        triggerData: body.triggerData ?? {},
+        startedBy: actor.userId,
+      });
+    }
     return this.runWorkflow({
       workspaceId,
       workflowId,
@@ -254,11 +274,156 @@ export class AutomationService {
     });
   }
 
-  async listPendingApprovals(actor: Actor, workspaceId: string) {
+  async runEvalCase(workspaceId: string, workflowId: string, triggerData: Record<string, unknown>, startedBy: string | null) {
+    const workflow = await this.sql.read((tx) => this.workflows.find(tx, workspaceId, workflowId));
+    if (!workflow) throw new NotFoundError('Workflow', workflowId);
+    return this.runWorkflow({
+      workspaceId,
+      workflowId,
+      workflowName: workflow.name,
+      graph: workflow.graph as WorkflowGraph,
+      mode: 'manual',
+      triggerData,
+      startedBy,
+    });
+  }
+
+  async enqueueWorkflow(input: {
+    workspaceId: string;
+    workflowId: string;
+    graph: WorkflowGraph;
+    mode: ExecutionMode;
+    triggerData: Record<string, unknown>;
+    startedBy: string | null;
+  }) {
+    await this.assertRunBudget(input.workspaceId);
+    const executionId = randomUUID();
+    const jobId = randomUUID();
+    await this.sql.run(async (tx) => {
+      await this.executions.insert(tx, {
+        id: executionId,
+        workspaceId: input.workspaceId,
+        workflowId: input.workflowId,
+        status: 'queued',
+        mode: input.mode,
+        triggerData: input.triggerData,
+        runData: {},
+        startedBy: input.startedBy,
+      });
+    });
+    if (!this.scale) throw new AuthorizationError('AUT_QUEUE_UNAVAILABLE', 'The run queue is not available.');
+    await this.scale.insertQueuedJob({
+      id: jobId,
+      workspaceId: input.workspaceId,
+      workflowId: input.workflowId,
+      executionId,
+    });
+    return this.sql.read(async (tx) => {
+      const row = await this.executions.find(tx, input.workspaceId, executionId);
+      if (!row) throw new NotFoundError('Execution', executionId);
+      return row;
+    });
+  }
+
+  async drainQueue(limit = 5): Promise<number> {
+    if (!this.scale) return 0;
+    let ran = 0;
+    for (let i = 0; i < limit; i++) {
+      const job = await this.scale.claimJob();
+      if (!job) break;
+      try {
+        if (this.ops) await this.ops.assertConcurrency(job.workspaceId);
+        const workflow = await this.sql.read((tx) => this.workflows.find(tx, job.workspaceId, job.workflowId));
+        if (!workflow) throw new NotFoundError('Workflow', job.workflowId);
+        const execution = await this.sql.read((tx) => this.executions.find(tx, job.workspaceId, job.executionId));
+        if (!execution) throw new NotFoundError('Execution', job.executionId);
+        await this.sql.run((tx) => this.executions.markRunning(tx, job.workspaceId, job.executionId));
+        const result = await this.runWorkflow({
+          workspaceId: job.workspaceId,
+          workflowId: job.workflowId,
+          workflowName: workflow.name,
+          graph: workflow.graph as WorkflowGraph,
+          mode: (execution.mode as ExecutionMode) ?? 'manual',
+          triggerData: (execution.triggerData as Record<string, unknown>) ?? {},
+          startedBy: execution.startedBy ?? null,
+          existingExecutionId: job.executionId,
+        });
+        await this.scale.finishJob(job.id, result.status === 'error' ? 'error' : 'success', result.errorMessage ?? null);
+        ran += 1;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const retry = err instanceof AuthorizationError && err.code === 'AUT_CONCURRENCY';
+        await this.scale.finishJob(job.id, retry ? 'queued' : 'error', message);
+        if (!retry) {
+          await this.sql.run((tx) =>
+            this.executions.finish(tx, job.workspaceId, job.executionId, {
+              status: 'error',
+              runData: {},
+              errorMessage: message,
+            }),
+          );
+        }
+      }
+    }
+    return ran;
+  }
+
+  async resumeWaitCallback(workspaceId: string, executionId: string, payload: Record<string, unknown>) {
+    const prior = await this.sql.read(async (tx) => this.executions.find(tx, workspaceId, executionId));
+    if (!prior) throw new NotFoundError('Execution', executionId);
+    if (prior.status !== 'waiting') {
+      throw new AuthorizationError('AUT_NOT_WAITING', 'This run is not waiting for a callback.');
+    }
+    const runData = (prior.runData ?? {}) as { logs?: NodeRunLog[]; waiting?: ExecutionWaitState };
+    const waiting = runData.waiting;
+    if (!waiting || waiting.nodeType !== 'human.waitCallback') {
+      throw new AuthorizationError('AUT_NOT_WAITING', 'This run is not waiting for a callback.');
+    }
+    const claimed = await this.sql.run(async (tx) => this.executions.claimWaiting(tx, workspaceId, executionId));
+    if (!claimed) throw new AuthorizationError('AUT_NOT_WAITING', 'This run was already resumed.');
+    const wf = await this.sql.read(async (tx) => this.workflows.find(tx, workspaceId, prior.workflowId));
+    if (!wf) throw new NotFoundError('Workflow', prior.workflowId);
+    const decidedAt = new Date().toISOString();
+    const json = { ...waiting.context.json, callback: payload, resumedAt: decidedAt };
+    const context: ExecutionContext = { items: [json], json };
+    const logs = (runData.logs ?? []).map((l) =>
+      l.nodeId === waiting.nodeId && l.status === 'waiting'
+        ? { ...l, status: 'success' as const, finishedAt: decidedAt, output: json }
+        : l,
+    );
+    const result = await executeWorkflowGraph(
+      wf.graph as WorkflowGraph,
+      {},
+      await this.executorDeps(workspaceId, prior.startedBy ?? null, 0, wf.id),
+      {
+        mode: 'manual',
+        executionId,
+        workflow: { id: wf.id, name: wf.name },
+        variables: await this.variableMap(workspaceId),
+        resume: {
+          afterNodeId: waiting.nodeId,
+          handle: null,
+          context,
+          priorLogs: logs,
+          pending: waiting.pending,
+        },
+      },
+    );
+    await this.persistResult(workspaceId, prior.workflowId, executionId, result);
+    return this.sql.read(async (tx) => {
+      const row = await this.executions.find(tx, workspaceId, executionId);
+      if (!row) throw new NotFoundError('Execution', executionId);
+      return row;
+    });
+  }
+
+  async listPendingApprovals(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.requireAutomationsProduct(workspaceId);
     return this.sql.read(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
-      const rows = await this.executions.listWaiting(tx, workspaceId, 100);
+      const page = requestedPage(query);
+      const total = await this.executions.countWaiting(tx, workspaceId);
+      const rows = await this.executions.listWaiting(tx, workspaceId, page?.pageSize ?? Math.max(total, 1), page?.offset ?? 0);
       return {
         items: rows.map((r) => {
           const waiting = (r.runData as { waiting?: ExecutionWaitState } | null)?.waiting;
@@ -273,6 +438,7 @@ export class AutomationService {
             payload: waiting?.context.json ?? {},
           };
         }),
+        ...pageFields(total, page),
       };
     });
   }
@@ -571,12 +737,84 @@ export class AutomationService {
     });
   }
 
-  async listDataTables(actor: Actor, workspaceId: string) {
+  async listDataTables(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.requireAutomationsProduct(workspaceId);
     return this.sql.read(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
-      const items = await this.dataTables.list(tx, workspaceId);
-      return { items };
+      const page = requestedPage(query);
+      const q = queryText(query.q ?? query.search);
+      const summary = await this.dataTables.countTables(tx, workspaceId, q);
+      const items = await this.dataTables.listWithCounts(tx, workspaceId, {
+        q,
+        ...(page ? { skip: page.offset, take: page.pageSize } : {}),
+      });
+      return { items, summary: { rows: summary.rows }, ...pageFields(summary.count, page) };
+    });
+  }
+
+  private async requireDataTable(tx: SqlExecutor, workspaceId: string, tableId: string) {
+    const table = await this.dataTables.find(tx, workspaceId, tableId);
+    if (!table) throw new NotFoundError('Data table', tableId);
+    return table;
+  }
+
+  async renameDataTable(actor: Actor, workspaceId: string, tableId: string, name: string) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.requireDataTable(tx, workspaceId, tableId);
+      const row = await this.dataTables.rename(tx, workspaceId, tableId, name.trim());
+      if (!row) throw new NotFoundError('Data table', tableId);
+      return row;
+    });
+  }
+
+  async deleteDataTable(actor: Actor, workspaceId: string, tableId: string) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      const ok = await this.dataTables.softDelete(tx, workspaceId, tableId);
+      if (!ok) throw new NotFoundError('Data table', tableId);
+    });
+  }
+
+  async listDataTableRows(actor: Actor, workspaceId: string, tableId: string, limit: number, offset: number) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.read(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.requireDataTable(tx, workspaceId, tableId);
+      const result = await this.dataTables.listRows(tx, tableId, limit, offset);
+      return { ...result, page: Math.floor(offset / Math.max(limit, 1)) + 1, pageSize: limit, totalPages: result.total === 0 ? 1 : Math.ceil(result.total / limit) };
+    });
+  }
+
+  async insertDataTableRow(actor: Actor, workspaceId: string, tableId: string, body: DataTableRowBody) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.requireDataTable(tx, workspaceId, tableId);
+      return this.dataTables.insertRow(tx, tableId, body.data);
+    });
+  }
+
+  async updateDataTableRow(actor: Actor, workspaceId: string, tableId: string, rowId: string, body: DataTableRowBody) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.requireDataTable(tx, workspaceId, tableId);
+      const row = await this.dataTables.updateRow(tx, tableId, rowId, body.data);
+      if (!row) throw new NotFoundError('Data table row', rowId);
+      return row;
+    });
+  }
+
+  async deleteDataTableRow(actor: Actor, workspaceId: string, tableId: string, rowId: string) {
+    await this.requireAutomationsProduct(workspaceId);
+    return this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.requireDataTable(tx, workspaceId, tableId);
+      const ok = await this.dataTables.deleteRow(tx, tableId, rowId);
+      if (!ok) throw new NotFoundError('Data table row', rowId);
     });
   }
 
@@ -704,11 +942,26 @@ export class AutomationService {
     return { ...rule, next: nextCronRuns(rule.cron, rule.timezone, 5).map((d) => d.toISOString()) };
   }
 
-  async listCredentials(actor: Actor, workspaceId: string) {
+  async listCredentials(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.requireAutomationsProduct(workspaceId);
     return this.sql.read(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
-      return { items: await this.credentials.list(tx, workspaceId) };
+      const page = requestedPage(query);
+      const q = queryText(query.q ?? query.search);
+      const type = queryText(query.type);
+      const filter = { q: q || undefined, type: type && type !== 'all' ? type : undefined };
+      const summary = await this.credentials.summary(tx, workspaceId);
+      const total = page || q || filter.type ? await this.credentials.count(tx, workspaceId, filter) : summary.total;
+      const items = await this.credentials.list(tx, workspaceId, {
+        ...filter,
+        ...(page ? { skip: page.offset, take: page.pageSize } : {}),
+      });
+      return {
+        items,
+        types: summary.types ?? [],
+        summary: { total: summary.total, apps: summary.apps, oauth: summary.oauth },
+        ...pageFields(total, page),
+      };
     });
   }
 
@@ -760,7 +1013,13 @@ export class AutomationService {
         body.apiSecret !== undefined ||
         body.fromEmail !== undefined ||
         body.fromName !== undefined ||
-        body.webhookUrl !== undefined
+        body.webhookUrl !== undefined ||
+        body.accessToken !== undefined ||
+        body.refreshToken !== undefined ||
+        body.tokenUrl !== undefined ||
+        body.clientId !== undefined ||
+        body.clientSecret !== undefined ||
+        body.scopes !== undefined
       ) {
         const merged = { ...body };
         patch.data = { ciphertext: encryptJson(this.credentialSecret, this.credentialPayload(merged)) };
@@ -793,9 +1052,19 @@ export class AutomationService {
     return snapshot;
   }
 
-  async templates(actor: Actor, workspaceId: string) {
+  async templates(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.requireAutomationsProduct(workspaceId);
-    return { items: AUTOMATION_TEMPLATES };
+    const page = requestedPage(query);
+    const q = queryText(query.q ?? query.search).toLowerCase();
+    const category = queryText(query.category);
+    const categories = ['All', ...Array.from(new Set(AUTOMATION_TEMPLATES.map((t) => t.category ?? 'General')))];
+    const filtered = AUTOMATION_TEMPLATES.filter((t) => {
+      if (category && category !== 'All' && (t.category ?? 'General') !== category) return false;
+      if (!q) return true;
+      return `${t.name} ${t.description} ${(t.apps ?? []).join(' ')}`.toLowerCase().includes(q);
+    });
+    const items = page ? filtered.slice(page.offset, page.offset + page.pageSize) : filtered;
+    return { items, categories, ...pageFields(filtered.length, page) };
   }
 
   async nodeCatalog(_actor: Actor, workspaceId: string) {
@@ -1162,6 +1431,10 @@ export class AutomationService {
       { type: 'action.crypto.jwt', label: 'JWT', group: 'Data transformation', description: 'Create or decode a signed JWT.' },
       { type: 'action.custom.call', label: 'Custom connector', group: 'Action in an app', description: 'Call an operation on a workspace custom connector.' },
       { type: 'human.slackApproval', label: 'Slack approval', group: 'Human in the loop', description: 'Pause the run and post an approval request; resume from the inbox.' },
+      { type: 'human.waitCallback', label: 'Wait for callback', group: 'Human in the loop', description: 'Pause until an external system POSTs to the resume URL.' },
+      { type: 'action.csv.parse', label: 'Parse CSV', group: 'Data transformation', description: 'Turn CSV text into rows.' },
+      { type: 'action.csv.stringify', label: 'CSV stringify', group: 'Data transformation', description: 'Turn rows into CSV text.' },
+      { type: 'action.html.extract', label: 'Extract HTML', group: 'Data transformation', description: 'Pull text, links, emails or CSS-like matches from HTML.' },
     ];
     const enabled = await this.enabledProductSet(workspaceId);
     const connectors = connectorNodesForProducts(enabled).map((n) => ({
@@ -1519,6 +1792,18 @@ export class AutomationService {
         model: body.model ?? '',
       };
     }
+    if (type === 'oauth2') {
+      return {
+        type: 'oauth2',
+        accessToken: body.accessToken ?? body.apiKey ?? '',
+        refreshToken: body.refreshToken ?? '',
+        tokenUrl: body.tokenUrl ?? '',
+        clientId: body.clientId ?? '',
+        clientSecret: body.clientSecret ?? '',
+        scopes: body.scopes ?? '',
+        expiresAt: body.expiresAt ?? '',
+      };
+    }
     return {
       type: 'apiKey',
       headerName: body.headerName ?? 'Authorization',
@@ -1597,6 +1882,11 @@ export class AutomationService {
     if (secret.type === 'apiKey' || secret.type === 'basic') {
       return { ok: true, message: 'Credential stored; HTTP steps will apply it on the next request.' };
     }
+    if (secret.type === 'oauth2') {
+      const token = await oauthAccessToken(secret);
+      if (!token) throw new AuthorizationError('AUT_CRED_INCOMPLETE', 'OAuth2 needs an access token or a token URL with client credentials.');
+      return { ok: true, message: 'OAuth2 token is ready for HTTP and GraphQL steps.' };
+    }
     return { ok: true, message: 'Credential is stored.' };
   }
 
@@ -1640,10 +1930,16 @@ export class AutomationService {
       output: redactValue(result.context.json, keys),
       ...(result.waiting ? { waiting: result.waiting } : {}),
     };
+    if (result.waiting?.nodeType === 'human.waitCallback' && this.scale) {
+      const issued = await this.scale.issueWaitToken(workspaceId, executionId, result.waiting.nodeId, this.apiPublicOrigin);
+      (runData as Record<string, unknown>).callbackUrl = issued.callbackUrl;
+      result.context.json.callbackUrl = issued.callbackUrl;
+      (runData as { output: unknown }).output = redactValue(result.context.json, keys);
+    }
     await this.sql.run(async (tx) => {
       await this.executions.finish(tx, workspaceId, executionId, {
         status,
-        runData,
+        runData: runData as Record<string, unknown>,
         errorMessage: result.error ?? null,
       });
       if (durationMs !== undefined) {
@@ -1805,14 +2101,17 @@ export class AutomationService {
     triggerData: Record<string, unknown>;
     startedBy: string | null;
     stopAtNodeId?: string;
+    existingExecutionId?: string;
     resumeFrom?: {
       fromNodeId: string;
       context: { items: unknown[]; json: Record<string, unknown> };
       priorLogs: NodeRunLog[];
     };
   }) {
-    await this.assertRunBudget(input.workspaceId);
-    if (this.ops) await this.ops.assertConcurrency(input.workspaceId);
+    if (!input.existingExecutionId) {
+      await this.assertRunBudget(input.workspaceId);
+      if (this.ops) await this.ops.assertConcurrency(input.workspaceId);
+    }
     let graph = input.graph;
     if (this.ops) {
       const live = await this.ops.productionGraph(input.workspaceId, input.workflowId, input.mode);
@@ -1827,19 +2126,21 @@ export class AutomationService {
         };
       }
     }
-    const executionId = randomUUID();
-    await this.sql.run(async (tx) => {
-      await this.executions.insert(tx, {
-        id: executionId,
-        workspaceId: input.workspaceId,
-        workflowId: input.workflowId,
-        status: 'running',
-        mode: input.mode,
-        triggerData: input.triggerData,
-        runData: {},
-        startedBy: input.startedBy,
+    const executionId = input.existingExecutionId ?? randomUUID();
+    if (!input.existingExecutionId) {
+      await this.sql.run(async (tx) => {
+        await this.executions.insert(tx, {
+          id: executionId,
+          workspaceId: input.workspaceId,
+          workflowId: input.workflowId,
+          status: 'running',
+          mode: input.mode,
+          triggerData: input.triggerData,
+          runData: {},
+          startedBy: input.startedBy,
+        });
       });
-    });
+    }
 
     const startMs = Date.now();
     const result = await executeWorkflowGraph(

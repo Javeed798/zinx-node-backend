@@ -28,13 +28,18 @@ import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
 import { weekStartOf } from './people/time/time-clock.js';
 import type { Actor } from '../types/actor.js';
+import type { WorkPmoService } from './work-pmo.service.js';
+import { pageItems, type WorkListQuery } from './work-page.js';
 
 export class WorkPlanningService {
   private readonly projects = new ProjectRepository();
 
-  constructor(private readonly orm: OrmUnitOfWork) { }
+  constructor(
+    private readonly orm: OrmUnitOfWork,
+    private readonly pmo: WorkPmoService,
+  ) { }
 
-  listGoals(actor: Actor, workspaceId: string) {
+  listGoals(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const goals = await tx.em.find(PrjGoalRecord, {
@@ -45,9 +50,10 @@ export class WorkPlanningService {
         ? await tx.em.find(PrjGoalProjectRecord, { where: { goalId: In(goals.map((goal) => goal.id)) } })
         : [];
       const projects = await this.projectNames(tx, workspaceId);
-      return {
-        items: goals.map((goal) => this.goalView(goal, links, projects)),
-      };
+      return pageItems(
+        goals.map((goal) => this.goalView(goal, links, projects)),
+        query,
+      );
     });
   }
 
@@ -113,7 +119,7 @@ export class WorkPlanningService {
     });
   }
 
-  listPortfolios(actor: Actor, workspaceId: string) {
+  listPortfolios(actor: Actor, workspaceId: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
       const portfolios = await tx.em.find(PrjPortfolioRecord, {
@@ -126,9 +132,10 @@ export class WorkPlanningService {
         })
         : [];
       const projects = await this.projectNames(tx, workspaceId);
-      return {
-        items: portfolios.map((portfolio) => this.portfolioView(portfolio, links, projects)),
-      };
+      return pageItems(
+        portfolios.map((portfolio) => this.portfolioView(portfolio, links, projects)),
+        query,
+      );
     });
   }
 
@@ -317,6 +324,7 @@ export class WorkPlanningService {
           where: { id: In(attachments.map((row) => row.fileId)), deletedAt: IsNull() },
         })
         : [];
+      const extras = await this.pmo.latestPortalBits(tx, project.id);
       const deals = await tx.em.find(CrmDealRecord, {
         where: { workspaceId: portal.workspaceId, onboardingProjectId: project.id, deletedAt: IsNull() },
       });
@@ -356,6 +364,8 @@ export class WorkPlanningService {
             status: invoice.status,
             dueOn: invoice.dueOn,
           })),
+        statusUpdate: extras.statusUpdate,
+        risks: extras.risks,
       };
     });
   }
@@ -410,6 +420,8 @@ export class WorkPlanningService {
             assignedBy: actor.userId,
             startOn: null,
             dueOn: null,
+            promiseOn: null,
+            milestone: false,
             startedAt: null,
             completedAt: null,
             estimateMinutes: null,
@@ -427,7 +439,8 @@ export class WorkPlanningService {
       }
       deal.onboardingProjectId = id;
       await tx.em.save(deal);
-      return { projectId: id, created: true };
+      const staffed = await this.pmo.staffOnboarding(tx, workspaceId, id, actor.userId);
+      return { projectId: id, created: true, staffed };
     });
   }
 

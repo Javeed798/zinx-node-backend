@@ -12,7 +12,9 @@ import {
   createPayrollRunBodySchema,
   enrollmentListQuerySchema,
   expenseListQuerySchema,
+  payrollProfileBodySchema,
   payrollRunListQuerySchema,
+  payrollSettingsBodySchema,
   updateBenefitPlanBodySchema,
   updateCompensationBodySchema,
   updateEnrollmentBodySchema,
@@ -28,6 +30,7 @@ import type {
   ExpenseService,
   PayrollService,
 } from '../../../services/people/extended/finance.service.js';
+import { confirmExpenseBody, type CaptureService } from '../../../finance/services/capture.service.js';
 import {
   BENEFITS_SLUG,
   COMPENSATION_SLUG,
@@ -153,6 +156,38 @@ export class PayrollController extends BaseController {
 
   postRun = async (req: Request, res: Response): Promise<void> => {
     this.ok(res, await this.payroll.postRun(actorOf(req), workspaceParam(req), idParam(req, 'runId')));
+  };
+
+  generateRun = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.payroll.generateRun(actorOf(req), workspaceParam(req), idParam(req, 'runId')));
+  };
+
+  bankFile = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.payroll.bankFile(actorOf(req), workspaceParam(req), idParam(req, 'runId')));
+  };
+
+  settings = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.payroll.settings(actorOf(req), workspaceParam(req)));
+  };
+
+  saveSettings = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.payroll.saveSettings(actorOf(req), workspaceParam(req), parse(payrollSettingsBodySchema, req.body)));
+  };
+
+  listProfiles = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.payroll.listProfiles(actorOf(req), workspaceParam(req)));
+  };
+
+  saveProfile = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.payroll.saveProfile(
+        actorOf(req),
+        workspaceParam(req),
+        idParam(req, 'employeeId'),
+        parse(payrollProfileBodySchema, req.body),
+      ),
+    );
   };
 
   addLine = async (req: Request, res: Response): Promise<void> => {
@@ -281,9 +316,27 @@ export class BenefitController extends BaseController {
 }
 
 export class ExpenseController extends BaseController {
-  constructor(private readonly expenses: ExpenseService) {
+  constructor(
+    private readonly expenses: ExpenseService,
+    private readonly captures: CaptureService,
+  ) {
     super();
   }
+
+  listCaptures = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.captures.listExpenseCaptures(actorOf(req), workspaceParam(req)));
+  };
+
+  capture = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.captures.captureExpense(actorOf(req), workspaceParam(req), req.file));
+  };
+
+  confirmCapture = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.captures.confirmExpense(actorOf(req), workspaceParam(req), idParam(req, 'captureId'), parse(confirmExpenseBody, req.body ?? {})),
+    );
+  };
 
   overview = async (req: Request, res: Response): Promise<void> => {
     this.ok(res, await this.expenses.overview(actorOf(req), workspaceParam(req)));

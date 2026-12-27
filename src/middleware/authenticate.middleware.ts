@@ -11,6 +11,13 @@ export class AuthenticateMiddleware {
     _res: Response,
     next: NextFunction,
   ): Promise<void> => {
+    // Customer portal sessions are opaque Bearer tokens, not staff JWTs.
+    const path = (req.originalUrl.split('?')[0] ?? req.path);
+    if (path.startsWith('/api/v1/public/customer-portal')) {
+      next();
+      return;
+    }
+
     const header = req.get('authorization');
 
     if (header === undefined || header.length === 0) {
@@ -22,6 +29,12 @@ export class AuthenticateMiddleware {
 
     if (scheme !== 'Bearer' || token === undefined || token.length === 0) {
       next(new AuthenticationError('UNAUTHENTICATED', 'Invalid access token'));
+      return;
+    }
+
+    // Workspace automation API/MCP keys are not JWTs; the automations routes validate them.
+    if (token.startsWith('hqn_')) {
+      next();
       return;
     }
 

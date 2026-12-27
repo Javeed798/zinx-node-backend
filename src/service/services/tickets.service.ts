@@ -394,6 +394,11 @@ export class TicketsService {
       const current = await this.lock(tx, workspaceId, id);
       if (!['resolved', 'closed'].includes(current.status)) throw new ConflictError('SVC_TICKET_STATE', 'Only resolved tickets can be rated');
       await tx.query(`UPDATE svc_tickets SET satisfaction = $2, satisfaction_comment = $3, updated_at = now() WHERE id = $1`, [id, body.satisfaction, body.comment ?? null]);
+      await tx.query(
+        `UPDATE svc_csat_surveys SET status = 'responded', score = $2, comment = $3, responded_at = now()
+          WHERE ticket_id = $1 AND status <> 'responded'`,
+        [id, body.satisfaction, body.comment ?? null],
+      );
       await this.event(tx, id, workspaceId, 'rating', body.comment ?? null, { satisfaction: body.satisfaction }, actor.userId);
       return this.load(tx, scope, id);
     });

@@ -38,6 +38,12 @@ export class ProjectTaskRecord {
   @Column({ type: 'date', name: 'due_on', nullable: true })
   dueOn!: string | null;
 
+  @Column({ type: 'date', name: 'promise_on', nullable: true })
+  promiseOn!: string | null;
+
+  @Column({ type: 'boolean' })
+  milestone!: boolean;
+
   @Column({ type: 'timestamptz', name: 'started_at', nullable: true })
   startedAt!: Date | null;
 

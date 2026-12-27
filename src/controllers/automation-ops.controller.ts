@@ -18,6 +18,7 @@ import {
 } from '../dtos/automation-ops.schema.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
+import { readPage } from '../http/page.js';
 import { parseUuidParam } from '../http/request-params.js';
 import { zodDetails } from '../http/zod-details.js';
 import type { AutomationOpsService } from '../services/automation-ops.service.js';
@@ -53,7 +54,14 @@ export class AutomationOpsController extends BaseController {
   };
 
   environments = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.ops.listEnvironments(actorOf(req), this.workspace(req)));
+    const page = req.query.page === undefined ? undefined : readPage(req.query);
+    this.ok(
+      res,
+      await this.ops.listEnvironments(actorOf(req), this.workspace(req), {
+        page: page?.page,
+        pageSize: page?.pageSize,
+      }),
+    );
   };
 
   promote = async (req: Request, res: Response): Promise<void> => {
@@ -88,7 +96,18 @@ export class AutomationOpsController extends BaseController {
   };
 
   deadLetters = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.ops.deadLetters(actorOf(req), this.workspace(req)));
+    const page = req.query.page === undefined ? undefined : readPage(req.query);
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    this.ok(
+      res,
+      await this.ops.deadLetters(actorOf(req), this.workspace(req), {
+        page: page?.page,
+        pageSize: page?.pageSize,
+        status,
+        q,
+      }),
+    );
   };
 
   dismissDeadLetter = async (req: Request, res: Response): Promise<void> => {
@@ -145,7 +164,7 @@ export class AutomationOpsController extends BaseController {
   };
 
   snippets = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.ops.listSnippets(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.ops.listSnippets(actorOf(req), this.workspace(req), req.query));
   };
 
   createSnippet = async (req: Request, res: Response): Promise<void> => {
@@ -166,7 +185,7 @@ export class AutomationOpsController extends BaseController {
   };
 
   connectors = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.ops.listConnectors(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.ops.listConnectors(actorOf(req), this.workspace(req), req.query));
   };
 
   createConnector = async (req: Request, res: Response): Promise<void> => {
@@ -224,7 +243,7 @@ export class AutomationOpsController extends BaseController {
   };
 
   apiKeys = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.ops.listApiKeys(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.ops.listApiKeys(actorOf(req), this.workspace(req), req.query));
   };
 
   createApiKey = async (req: Request, res: Response): Promise<void> => {

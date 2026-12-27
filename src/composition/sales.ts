@@ -17,7 +17,7 @@ import { BillingService, invoiceBody, invoiceListQuery, paymentBody, paymentList
 import { deliveryBody, deliveryListQuery, deliveryPatch, FulfillmentService } from '../sales/services/fulfillment.service.js';
 import { applyCreditBody, creditNoteBody, creditNoteListQuery, CreditNotesService } from '../sales/services/credit-notes.service.js';
 import { customerListQuery, CustomersService, termsBody } from '../sales/services/customers.service.js';
-import { confirmBody, fromQuoteBody, lookupQuery, orderBody, orderListQuery, orderPatch, OrdersService } from '../sales/services/orders.service.js';
+import { cancelOrderBody, confirmBody, fromQuoteBody, lookupQuery, orderBody, orderListQuery, orderPatch, OrdersService } from '../sales/services/orders.service.js';
 import { priceListBody, priceListItemsBody, priceListPatch, PricingService } from '../sales/services/pricing.service.js';
 import { creditReturnBody, returnBody, returnListQuery, ReturnsService } from '../sales/services/returns.service.js';
 import {
@@ -35,6 +35,10 @@ import {
   promotionBody, releaseBody, SalesDeskService, scheduleBody, settingsBody, shipOrderBody, shippingBody, standingBody, territoryBody,
   proofBody,
 } from '../sales/services/desk.service.js';
+import {
+  SalesCommercialService, accrueBody, customerItemBody, earlyPayBody, explodeBody, kitBody, orderIncotermBody,
+  orderShipToBody, orderSurchargeBody, rebateBody, reorderBody, reorderDecision, shipToBody, statementQuery as commercialStatementQuery, surchargeBody,
+} from '../sales/services/commercial.service.js';
 import { SalesStock } from '../sales/stock.js';
 import type { PurchaseOrderService } from '../supply/services/po.service.js';
 import { PeopleAccess } from '../services/people/people-access.js';
@@ -46,6 +50,11 @@ import { MemoryRateLimiter, ObservedRateLimiter, RedisRateLimiter } from '../pla
 import {
   checkoutBody, confirmBody as payConfirmBody, gatewayBody, gatewayParam, linkBody, PaymentLinksService, tokenParam,
 } from '../sales/services/payment-links.service.js';
+import { Argon2PasswordHasher } from '../security/argon2-password-hasher.js';
+import {
+  CustomerPortalService, portalAcceptBody, portalCaseBody, portalLoginBody, portalReplyBody, portalUserBody,
+} from '../sales/services/customer-portal.service.js';
+import { parseUuidParam } from '../http/request-params.js';
 import { parse, routeKit } from '../supply/routes/kit.js';
 
 export type SalesDeps = {
@@ -91,7 +100,12 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
   const dropShip = new DropShipService(deps.sql, access, stock, orders, deps.purchaseOrders ?? null);
   const backorders = new BackordersService(deps.sql, access, stock);
   const outbound = new OutboundService(deps.sql, access, stock, fulfillment);
+  const portalAccounts = new CustomerPortalService(deps.sql, access, new Argon2PasswordHasher(deps.logger));
   const { gate, actor, ws, id } = routeKit(deps.permit);
+  const portalToken = (req: { headers: { authorization?: string } }) => {
+    const header = req.headers.authorization ?? '';
+    return header.startsWith('Bearer ') ? header.slice(7) : '';
+  };
 
   const r = Router({ mergeParams: true });
   r.use(deps.requireAuth.handler);
@@ -119,7 +133,8 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
   r.post('/orders/:id/confirm', gate(S.orders, U), async (req, res) =>
     res.json(await orders.confirm(actor(req), ws(req), id(req), parse(confirmBody, req.body ?? {}))));
   r.post('/orders/:id/reserve', gate(S.orders, W), async (req, res) => res.json(await orders.reserve(actor(req), ws(req), id(req))));
-  r.post('/orders/:id/cancel', gate(S.orders, U), async (req, res) => res.json(await orders.cancel(actor(req), ws(req), id(req))));
+  r.post('/orders/:id/cancel', gate(S.orders, U), async (req, res) =>
+    res.json(await orders.cancel(actor(req), ws(req), id(req), parse(cancelOrderBody, req.body ?? {}))));
   r.post('/orders/:id/close', gate(S.orders, U), async (req, res) => res.json(await orders.close(actor(req), ws(req), id(req))));
   r.put('/orders/:id/lines/:lineId/fulfillment', gate(S.orders, W), async (req, res) =>
     res.json(await dropShip.setFulfillment(actor(req), ws(req), id(req), id(req, 'lineId'), parse(fulfillmentBody, req.body))));
@@ -160,6 +175,7 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
   r.post('/invoices', gate(S.invoices, W), async (req, res) => res.status(201).json(await billing.createInvoice(actor(req), ws(req), parse(invoiceBody, req.body))));
   r.get('/invoices/:id', gate(S.invoices, R), async (req, res) => res.json(await billing.invoice(actor(req), ws(req), id(req))));
   r.post('/invoices/:id/issue', gate(S.invoices, W), async (req, res) => res.json(await billing.issue(actor(req), ws(req), id(req))));
+  r.post('/invoices/:id/einvoice', gate(S.invoices, W), async (req, res) => res.json(await billing.einvoice(actor(req), ws(req), id(req))));
   r.post('/invoices/:id/void', gate(S.invoices, U), async (req, res) => res.json(await billing.voidInvoice(actor(req), ws(req), id(req))));
 
   // ---- payments received
@@ -291,7 +307,9 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
   r.delete('/commissions/statements/:id', gate(COM, U), async (req, res) => res.json(await commissions.reopen(actor(req), ws(req), id(req))));
 
   if (deps.orm) {
-    const desk = new SalesDeskService(new OrmUnitOfWork(deps.orm, deps.logger), access, orders);
+    const orm = new OrmUnitOfWork(deps.orm, deps.logger);
+    const desk = new SalesDeskService(orm, access, orders);
+    const commercial = new SalesCommercialService(orm, access, orders);
     r.get('/desk/settings', gate(S.dashboard, R), async (req, res) => res.json(await desk.settings(actor(req), ws(req))));
     r.put('/desk/settings', gate(S.dashboard, U), async (req, res) => res.json(await desk.saveSettings(actor(req), ws(req), parse(settingsBody, req.body))));
     r.get('/command', gate(S.command, R), async (req, res) => res.json(await desk.command(actor(req), ws(req))));
@@ -323,6 +341,7 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
     r.post('/deliveries/:id/proof', gate(S.deliveries, W), async (req, res) =>
       res.json(await desk.recordProof(actor(req), ws(req), id(req), parse(proofBody, req.body).proofName)));
     r.get('/promise', gate(S.promise, R), async (req, res) => res.json(await desk.promise(actor(req), ws(req), parse(promiseQuery, req.query))));
+    r.post('/orders/:id/promise', gate(S.orders, W), async (req, res) => res.json(await desk.promiseOrder(actor(req), ws(req), id(req))));
     r.get('/territories', gate(S.territories, R), async (req, res) => res.json(await desk.territories(actor(req), ws(req))));
     r.post('/territories', gate(S.territories, U), async (req, res) => res.status(201).json(await desk.saveTerritory(actor(req), ws(req), parse(territoryBody, req.body))));
     r.put('/territories/:id', gate(S.territories, U), async (req, res) =>
@@ -330,15 +349,67 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
     r.get('/schedules', gate(S.schedules, R), async (req, res) => res.json(await desk.schedules(actor(req), ws(req))));
     r.post('/schedules', gate(S.schedules, W), async (req, res) => res.status(201).json(await desk.createSchedule(actor(req), ws(req), parse(scheduleBody, req.body))));
     r.post('/schedules/:id/ready', gate(S.schedules, U), async (req, res) => res.json(await desk.markScheduleReady(actor(req), ws(req), id(req))));
+    r.post('/schedules/:id/invoice', gate(S.invoices, W), async (req, res) => res.status(201).json(await desk.invoiceSchedule(actor(req), ws(req), id(req))));
     r.get('/standing-orders', gate(S.standing, R), async (req, res) => res.json(await desk.standingOrders(actor(req), ws(req))));
     r.post('/standing-orders', gate(S.standing, W), async (req, res) => res.status(201).json(await desk.createStanding(actor(req), ws(req), parse(standingBody, req.body))));
     r.post('/standing-orders/:id/run', gate(S.orders, W), async (req, res) => res.status(201).json(await desk.runStanding(actor(req), ws(req), id(req))));
     r.get('/portal-links', gate(S.portal, R), async (req, res) => res.json(await desk.portalLinks(actor(req), ws(req))));
     r.post('/portal-links', gate(S.portal, W), async (req, res) => res.status(201).json(await desk.createPortalLink(actor(req), ws(req), parse(portalBody, req.body))));
+    r.get('/portal-users', gate(S.portal, R), async (req, res) => res.json(await portalAccounts.users(actor(req), ws(req))));
+    r.post('/portal-users', gate(S.portal, W), async (req, res) => res.status(201).json(await portalAccounts.invite(actor(req), ws(req), parse(portalUserBody, req.body))));
+    r.post('/portal-users/:id/disable', gate(S.portal, U), async (req, res) => res.json(await portalAccounts.disable(actor(req), ws(req), id(req))));
+    r.get('/reorders', gate(S.portal, R), async (req, res) => res.json(await commercial.reorders(actor(req), ws(req))));
+    r.post('/reorders/:id/decision', gate(S.orders, W), async (req, res) =>
+      res.json(await commercial.decideReorder(actor(req), ws(req), id(req), parse(reorderDecision, req.body).accept)));
+    r.get('/ship-tos', gate(S.shipTos, R), async (req, res) => res.json(await commercial.shipTos(actor(req), ws(req), typeof req.query.companyId === 'string' ? req.query.companyId : undefined)));
+    r.post('/ship-tos', gate(S.shipTos, W), async (req, res) => res.status(201).json(await commercial.createShipTo(actor(req), ws(req), parse(shipToBody, req.body))));
+    r.put('/orders/:id/ship-to', gate(S.orders, W), async (req, res) =>
+      res.json(await commercial.setOrderShipTo(actor(req), ws(req), id(req), parse(orderShipToBody, req.body).shipToId)));
+    r.get('/customer-items', gate(S.customerItems, R), async (req, res) => res.json(await commercial.customerItems(actor(req), ws(req))));
+    r.post('/customer-items', gate(S.customerItems, W), async (req, res) => res.status(201).json(await commercial.saveCustomerItem(actor(req), ws(req), parse(customerItemBody, req.body))));
+    r.get('/kits', gate(S.kits, R), async (req, res) => res.json(await commercial.kits(actor(req), ws(req))));
+    r.post('/kits', gate(S.kits, W), async (req, res) => res.status(201).json(await commercial.createKit(actor(req), ws(req), parse(kitBody, req.body))));
+    r.post('/orders/:id/kit', gate(S.orders, W), async (req, res) =>
+      res.json(await commercial.explodeKit(actor(req), ws(req), id(req), parse(explodeBody, req.body))));
+    r.get('/surcharges', gate(S.surcharges, R), async (req, res) => res.json(await commercial.surcharges(actor(req), ws(req))));
+    r.post('/surcharges', gate(S.surcharges, U), async (req, res) => res.status(201).json(await commercial.createSurcharge(actor(req), ws(req), parse(surchargeBody, req.body))));
+    r.put('/orders/:id/surcharge', gate(S.orders, W), async (req, res) =>
+      res.json(await commercial.setOrderSurcharge(actor(req), ws(req), id(req), parse(orderSurchargeBody, req.body).surchargeId)));
+    r.put('/orders/:id/incoterm', gate(S.orders, W), async (req, res) =>
+      res.json(await commercial.setOrderIncoterm(actor(req), ws(req), id(req), parse(orderIncotermBody, req.body).incoterm)));
+    r.get('/rebates', gate(S.rebates, R), async (req, res) => res.json(await commercial.rebates(actor(req), ws(req))));
+    r.post('/rebates', gate(S.rebates, W), async (req, res) => res.status(201).json(await commercial.createRebate(actor(req), ws(req), parse(rebateBody, req.body))));
+    r.post('/rebates/accrue', gate(S.rebates, U), async (req, res) => res.json(await commercial.accrueRebates(actor(req), ws(req), parse(accrueBody, req.body))));
+    r.post('/rebates/accruals/:id/settle', gate(S.rebates, U), async (req, res) => res.json(await commercial.settleRebate(actor(req), ws(req), id(req))));
+    r.get('/statements', gate(S.statements, R), async (req, res) => res.json(await commercial.statement(actor(req), ws(req), parse(commercialStatementQuery, req.query).companyId)));
+    r.put('/early-pay', gate(S.customers, U), async (req, res) => res.json(await commercial.saveEarlyPay(actor(req), ws(req), parse(earlyPayBody, req.body))));
+    r.get('/leakage', gate(S.leakage, R), async (req, res) => res.json(await commercial.leakage(actor(req), ws(req))));
 
     const pub = Router();
     pub.get('/orders/:token', async (req, res) => res.json(await desk.publicPortal(String(req.params.token ?? ''))));
+    pub.post('/orders/:token/reorder', async (req, res) =>
+      res.status(201).json(await commercial.publicReorder(String(req.params.token ?? ''), parse(reorderBody, req.body))));
     mounts.push({ path: '/api/v1/public/sales', router: pub });
+
+    const account = Router();
+    const portalWorkspace = (req: { params: { workspaceId?: string } }) => parseUuidParam(req.params.workspaceId, 'workspaceId');
+    account.get('/:workspaceId/invite/:token', async (req, res) =>
+      res.json(await portalAccounts.invitePreview(portalWorkspace(req), String(req.params.token ?? ''))));
+    account.post('/:workspaceId/invite/:token', async (req, res) =>
+      res.json(await portalAccounts.acceptInvite(portalWorkspace(req), String(req.params.token ?? ''), parse(portalAcceptBody, req.body))));
+    account.post('/:workspaceId/login', async (req, res) =>
+      res.json(await portalAccounts.login(portalWorkspace(req), parse(portalLoginBody, req.body))));
+    account.post('/logout', async (req, res) => res.json(await portalAccounts.logout(portalToken(req))));
+    account.get('/home', async (req, res) => res.json(await portalAccounts.home(portalToken(req))));
+    account.get('/statement', async (req, res) => res.json(await portalAccounts.statement(portalToken(req))));
+    account.get('/invoices/:id', async (req, res) => res.json(await portalAccounts.invoice(portalToken(req), id(req))));
+    account.post('/invoices/:id/pay', async (req, res) => res.json(await portalAccounts.payInvoice(portalToken(req), id(req))));
+    account.get('/cases', async (req, res) => res.json(await portalAccounts.cases(portalToken(req))));
+    account.post('/cases', async (req, res) => res.status(201).json(await portalAccounts.createCase(portalToken(req), parse(portalCaseBody, req.body))));
+    account.get('/cases/:id', async (req, res) => res.json(await portalAccounts.caseDetail(portalToken(req), id(req))));
+    account.post('/cases/:id/reply', async (req, res) =>
+      res.json(await portalAccounts.replyCase(portalToken(req), id(req), parse(portalReplyBody, req.body))));
+    mounts.push({ path: '/api/v1/public/customer-portal', router: account });
   }
 
   return { mounts };

@@ -12,6 +12,7 @@ import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import { AccessLevel } from '../rbac/access-level.js';
 import type { PermissionService } from '../rbac/permission-service.js';
 import {
+  catalogQuery,
   checkoutBody,
   closeSessionBody,
   openSessionBody,
@@ -20,6 +21,7 @@ import {
   POS_SLUGS,
   registerBody,
   sessionListQuery,
+  voidBody,
 } from '../pos/service.js';
 import {
   PartnerPortalService,
@@ -30,15 +32,18 @@ import {
 import { PeopleAccess } from '../services/people/people-access.js';
 import {
   listingBody,
+  catalogListQuery,
   loyaltyListQuery,
   orderListQuery as shopOrderQuery,
   orderStatusBody,
   publicCheckoutBody,
+  publicTrackQuery,
   settingsBody as shopSettingsBody,
   StorefrontService,
   SHP_SLUGS,
   workspaceIdParam,
 } from '../storefront/service.js';
+import { StockLedger } from '../supply/ledger.js';
 import { parse, routeKit } from '../supply/routes/kit.js';
 
 export type SuiteExpansionDeps = {
@@ -80,7 +85,8 @@ export function createSuiteExpansionModule(deps: SuiteExpansionDeps) {
   const view = rateLimit(limiter, { policy: POLICIES.view, key: rateKeys.ip });
   const write = rateLimit(limiter, { policy: POLICIES.write, key: rateKeys.ip });
 
-  const pos = new PosService(deps.sql, access(deps, Object.values(POS_SLUGS), 'POS_FORBIDDEN'));
+  const ledger = new StockLedger();
+  const pos = new PosService(deps.sql, access(deps, Object.values(POS_SLUGS), 'POS_FORBIDDEN'), ledger);
   const posR = staffRouter(deps, 'pos');
   posR.get('/dashboard', gate(POS_SLUGS.dashboard, R), async (req, res) => res.json(await pos.dashboard(actor(req), ws(req))));
   posR.get('/registers', gate(POS_SLUGS.register, R), async (req, res) => res.json(await pos.registers(actor(req), ws(req))));
@@ -88,22 +94,33 @@ export function createSuiteExpansionModule(deps: SuiteExpansionDeps) {
   posR.get('/sessions', gate(POS_SLUGS.sessions, R), async (req, res) => res.json(await pos.sessions(actor(req), ws(req), parse(sessionListQuery, req.query))));
   posR.post('/sessions', gate(POS_SLUGS.sessions, W), async (req, res) => res.status(201).json(await pos.openSession(actor(req), ws(req), parse(openSessionBody, req.body))));
   posR.post('/sessions/:id/close', gate(POS_SLUGS.sessions, W), async (req, res) => res.json(await pos.closeSession(actor(req), ws(req), id(req), parse(closeSessionBody, req.body))));
-  posR.get('/catalog', gate(POS_SLUGS.orders, R), async (req, res) => res.json(await pos.catalog(actor(req), ws(req))));
+  posR.get('/catalog', gate(POS_SLUGS.orders, R), async (req, res) => res.json(await pos.catalog(actor(req), ws(req), parse(catalogQuery, req.query))));
   posR.get('/orders', gate(POS_SLUGS.orders, R), async (req, res) => res.json(await pos.orders(actor(req), ws(req), parse(posOrderQuery, req.query))));
   posR.post('/orders', gate(POS_SLUGS.orders, W), async (req, res) => res.status(201).json(await pos.checkout(actor(req), ws(req), parse(checkoutBody, req.body))));
+  posR.get('/orders/:id', gate(POS_SLUGS.orders, R), async (req, res) => res.json(await pos.order(actor(req), ws(req), id(req))));
+  posR.post('/orders/:id/void', gate(POS_SLUGS.orders, W), async (req, res) => res.json(await pos.voidOrder(actor(req), ws(req), id(req), parse(voidBody, req.body ?? {}))));
 
-  const store = new StorefrontService(deps.sql, access(deps, Object.values(SHP_SLUGS), 'STORE_FORBIDDEN'));
+  const store = new StorefrontService(deps.sql, access(deps, Object.values(SHP_SLUGS), 'STORE_FORBIDDEN'), ledger);
   const storeR = staffRouter(deps, 'shp');
   storeR.get('/dashboard', gate(SHP_SLUGS.dashboard, R), async (req, res) => res.json(await store.dashboard(actor(req), ws(req))));
   storeR.get('/settings', gate(SHP_SLUGS.settings, R), async (req, res) => res.json(await store.settings(actor(req), ws(req))));
   storeR.put('/settings', gate(SHP_SLUGS.settings, U), async (req, res) => res.json(await store.updateSettings(actor(req), ws(req), parse(shopSettingsBody, req.body))));
-  storeR.get('/catalog', gate(SHP_SLUGS.catalog, R), async (req, res) => res.json(await store.catalog(actor(req), ws(req))));
+  storeR.get('/catalog', gate(SHP_SLUGS.catalog, R), async (req, res) => res.json(await store.catalog(actor(req), ws(req), parse(catalogListQuery, req.query))));
   storeR.post('/catalog', gate(SHP_SLUGS.catalog, W), async (req, res) => res.status(201).json(await store.upsertListing(actor(req), ws(req), parse(listingBody, req.body))));
   storeR.get('/orders', gate(SHP_SLUGS.orders, R), async (req, res) => res.json(await store.orders(actor(req), ws(req), parse(shopOrderQuery, req.query))));
+  storeR.get('/orders/:id', gate(SHP_SLUGS.orders, R), async (req, res) => res.json(await store.order(actor(req), ws(req), id(req))));
   storeR.post('/orders/:id/status', gate(SHP_SLUGS.orders, W), async (req, res) => res.json(await store.setOrderStatus(actor(req), ws(req), id(req), parse(orderStatusBody, req.body))));
   storeR.get('/loyalty', gate(SHP_SLUGS.orders, R), async (req, res) => res.json(await store.loyalty(actor(req), ws(req), parse(loyaltyListQuery, req.query))));
   const shopPub = Router();
   shopPub.get('/:workspaceId', view, async (req, res) => res.json(await store.publicHome(parse(workspaceIdParam, req.params.workspaceId))));
+  shopPub.get('/:workspaceId/loyalty', view, async (req, res) => {
+    const query = parse(publicTrackQuery, req.query);
+    res.json(await store.publicLoyalty(parse(workspaceIdParam, req.params.workspaceId), query.email));
+  });
+  shopPub.get('/:workspaceId/orders/:number', view, async (req, res) => {
+    const query = parse(publicTrackQuery, req.query);
+    res.json(await store.publicTrack(parse(workspaceIdParam, req.params.workspaceId), String(req.params.number ?? ''), query.email));
+  });
   shopPub.post('/:workspaceId/checkout', view, write, async (req, res) =>
     res.status(201).json(await store.publicCheckout(parse(workspaceIdParam, req.params.workspaceId), parse(publicCheckoutBody, req.body))));
 

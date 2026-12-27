@@ -291,6 +291,11 @@ export class PortalService {
         [ticketId, body.satisfaction, body.comment ?? null],
       );
       await tx.query(
+        `UPDATE svc_csat_surveys SET status = 'responded', score = $2, comment = $3, responded_at = now()
+          WHERE ticket_id = $1 AND status <> 'responded'`,
+        [ticketId, body.satisfaction, body.comment ?? null],
+      );
+      await tx.query(
         `INSERT INTO svc_ticket_events (id, ticket_id, workspace_id, kind, body, data, author_id)
          VALUES ($1,$2,$3,'rating',$4,$5,NULL)`,
         [randomUUID(), ticketId, portal.workspaceId, body.comment ?? null, json({ satisfaction: body.satisfaction })],

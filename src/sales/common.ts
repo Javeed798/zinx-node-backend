@@ -27,6 +27,13 @@ export const SLS_SLUGS = {
   schedules: 'sales.schedules',
   standing: 'sales.standing',
   portal: 'sales.portal',
+  shipTos: 'sales.ship-tos',
+  customerItems: 'sales.customer-items',
+  kits: 'sales.kits',
+  surcharges: 'sales.surcharges',
+  rebates: 'sales.rebates',
+  statements: 'sales.statements',
+  leakage: 'sales.leakage',
 } as const;
 
 export const SLS_PREFIXES: Record<string, string> = {

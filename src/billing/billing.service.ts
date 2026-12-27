@@ -6,6 +6,7 @@ import { AuthorizationError } from '../errors/authorization-error.js';
 import { DomainError } from '../errors/domain-error.js';
 import { NotFoundError } from '../errors/not-found-error.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
+import { pageOf, type PageQuery } from '../http/page.js';
 import type { Actor } from '../types/actor.js';
 import {
   BILLING_PLANS,
@@ -67,17 +68,30 @@ export class BillingService {
     return this.entitlements.snapshotForActor(actor);
   }
 
-  async invoices(actor: Actor) {
+  async invoices(actor: Actor, page?: PageQuery) {
     const organizationId = this.requireOrg(actor);
     return this.sql.read(async (tx) => {
-      const rows = await tx.query(
-        `SELECT id, number, plan_id AS "planId", status, currency, subtotal_inr AS "subtotalInr",
-                gst_percent AS "gstPercent", gst_inr AS "gstInr", total_inr AS "totalInr",
-                period_start AS "periodStart", period_end AS "periodEnd", paid_at AS "paidAt", created_at AS "createdAt"
-           FROM billing_invoices WHERE organization_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      const count = await tx.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM billing_invoices WHERE organization_id = $1`,
         [organizationId],
       );
-      return { items: rows };
+      const total = count[0]?.n ?? 0;
+      const rows = page
+        ? await tx.query(
+            `SELECT id, number, plan_id AS "planId", status, currency, subtotal_inr AS "subtotalInr",
+                    gst_percent AS "gstPercent", gst_inr AS "gstInr", total_inr AS "totalInr",
+                    period_start AS "periodStart", period_end AS "periodEnd", paid_at AS "paidAt", created_at AS "createdAt"
+               FROM billing_invoices WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+            [organizationId, page.pageSize, page.offset],
+          )
+        : await tx.query(
+            `SELECT id, number, plan_id AS "planId", status, currency, subtotal_inr AS "subtotalInr",
+                    gst_percent AS "gstPercent", gst_inr AS "gstInr", total_inr AS "totalInr",
+                    period_start AS "periodStart", period_end AS "periodEnd", paid_at AS "paidAt", created_at AS "createdAt"
+               FROM billing_invoices WHERE organization_id = $1 ORDER BY created_at DESC`,
+            [organizationId],
+          );
+      return page ? pageOf(rows, total, page) : { items: rows, total };
     });
   }
 

@@ -29,6 +29,7 @@ export const createPayrollRunBodySchema = z.object({
   label: z.string().trim().min(1).max(120),
   periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  generate: z.boolean().optional(),
 });
 export type CreatePayrollRunBody = z.output<typeof createPayrollRunBodySchema>;
 
@@ -43,11 +44,39 @@ export const createPayrollLineBodySchema = z.object({
   deductions: z.number().min(0).optional(),
   netPay: z.number().min(0).optional(),
   components: z.record(z.string(), z.unknown()).optional(),
+  calculate: z.boolean().optional(),
 });
 export type CreatePayrollLineBody = z.output<typeof createPayrollLineBodySchema>;
 
 export const updatePayrollLineBodySchema = createPayrollLineBodySchema.partial();
 export type UpdatePayrollLineBody = z.output<typeof updatePayrollLineBodySchema>;
+
+export const payrollSettingsBodySchema = z.object({
+  country: z.enum(['IN', 'US', 'GB']).optional(),
+  pfEnabled: z.boolean().optional(),
+  esiEnabled: z.boolean().optional(),
+  ptEnabled: z.boolean().optional(),
+  tdsEnabled: z.boolean().optional(),
+  pfWageCeiling: z.number().min(0).optional(),
+  esiWageCeiling: z.number().min(0).optional(),
+  basicPercent: z.number().min(0).max(100).optional(),
+  ptState: z.string().trim().min(2).max(8).optional(),
+});
+export type PayrollSettingsBody = z.output<typeof payrollSettingsBodySchema>;
+
+export const payrollProfileBodySchema = z.object({
+  pan: z.string().trim().max(20).optional().nullable(),
+  uan: z.string().trim().max(20).optional().nullable(),
+  esiNumber: z.string().trim().max(20).optional().nullable(),
+  pfApplicable: z.boolean().optional(),
+  esiApplicable: z.boolean().optional(),
+  ptState: z.string().trim().max(8).optional().nullable(),
+  taxRegime: z.enum(['new', 'old']).optional(),
+  bankAccount: z.string().trim().max(34).optional().nullable(),
+  bankIfsc: z.string().trim().max(20).optional().nullable(),
+  bankName: z.string().trim().max(120).optional().nullable(),
+});
+export type PayrollProfileBody = z.output<typeof payrollProfileBodySchema>;
 
 export const benefitPlanListQuerySchema = extendedListQuerySchema.omit({ employeeId: true });
 export type BenefitPlanListQuery = z.output<typeof benefitPlanListQuerySchema>;
@@ -58,6 +87,8 @@ export const createBenefitPlanBodySchema = z.object({
   provider: z.string().trim().max(200).optional().nullable(),
   description: z.string().trim().max(4000).optional().nullable(),
   isActive: z.boolean().optional(),
+  employeePremium: z.number().min(0).optional(),
+  employerPremium: z.number().min(0).optional(),
 });
 export type CreateBenefitPlanBody = z.output<typeof createBenefitPlanBodySchema>;
 

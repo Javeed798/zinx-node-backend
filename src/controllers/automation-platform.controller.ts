@@ -35,7 +35,7 @@ export class AutomationPlatformController extends BaseController {
   }
 
   listVariables = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.platform.listVariables(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.platform.listVariables(actorOf(req), this.workspace(req), req.query));
   };
 
   createVariable = async (req: Request, res: Response): Promise<void> => {
@@ -134,7 +134,7 @@ export class AutomationPlatformController extends BaseController {
   };
 
   endpoints = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.platform.endpoints(actorOf(req), this.workspace(req)));
+    this.ok(res, await this.platform.endpoints(actorOf(req), this.workspace(req), req.query));
   };
 
   exportWorkflow = async (req: Request, res: Response): Promise<void> => {

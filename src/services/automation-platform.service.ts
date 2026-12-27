@@ -22,6 +22,7 @@ import {
   type VariableRow,
 } from '../repositories/automation-platform.repository.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
+import { pageFields, requestedPage, type ListQuery } from '../http/list-page.js';
 import type { Actor } from '../types/actor.js';
 import { convertN8nWorkflow, looksLikeN8n } from './automation-n8n-import.js';
 import type { AutomationService } from './automation.service.js';
@@ -74,10 +75,15 @@ export class AutomationPlatformService {
 
   /* ── Variables ─────────────────────────────────────────────── */
 
-  async listVariables(actor: Actor, workspaceId: string) {
+  async listVariables(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.guard(actor, workspaceId);
-    const items = await this.sql.read(async (tx) => this.variables.list(tx, workspaceId));
-    return { items: items.map(maskVariable) };
+    const page = requestedPage(query);
+    const { items, total } = await this.sql.read(async (tx) => {
+      const total = await this.variables.count(tx, workspaceId);
+      const items = await this.variables.list(tx, workspaceId, page ? { skip: page.offset, take: page.pageSize } : null);
+      return { items, total };
+    });
+    return { items: items.map(maskVariable), ...pageFields(total, page) };
   }
 
   async createVariable(actor: Actor, workspaceId: string, body: CreateVariableBody) {
@@ -282,12 +288,13 @@ export class AutomationPlatformService {
     await this.guard(actor, workspaceId);
     const window = Math.min(Math.max(Math.trunc(days) || 30, 1), 365);
     return this.sql.read(async (tx) => {
-      const [summary, daily, workflows, failingNodes, modes] = [
+      const [summary, daily, workflows, failingNodes, modes, slowestNodes] = [
         await this.insights.summary(tx, workspaceId, window),
         await this.insights.daily(tx, workspaceId, window),
         await this.insights.byWorkflow(tx, workspaceId, window),
         await this.insights.failingNodes(tx, workspaceId, window),
         await this.insights.byMode(tx, workspaceId, window),
+        await this.insights.slowestNodes(tx, workspaceId, window),
       ];
       let minutesSaved = 0;
       let estimated = false;
@@ -328,6 +335,11 @@ export class AutomationPlatformService {
         daily,
         workflows: perWorkflow,
         failingNodes,
+        slowestNodes: slowestNodes.map((n) => ({
+          ...n,
+          avgMs: n.avgMs === null ? null : Math.round(n.avgMs),
+          p95Ms: n.p95Ms === null ? null : Math.round(n.p95Ms),
+        })),
         modes,
       };
     });
@@ -346,12 +358,12 @@ export class AutomationPlatformService {
 
   /* ── Endpoints (webhooks, forms, schedules) ────────────────── */
 
-  async endpoints(actor: Actor, workspaceId: string) {
+  async endpoints(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.guard(actor, workspaceId);
     const rows = await this.sql.read(async (tx) => this.insights.endpoints(tx, workspaceId));
     const api = this.apiPublicOrigin.replace(/\/$/, '');
     const web = this.frontendUrl.replace(/\/$/, '');
-    const items = rows
+    const filtered = rows
       .map((r) => {
         const triggers = triggerKinds(r.graph);
         return {
@@ -381,7 +393,9 @@ export class AutomationPlatformService {
         };
       })
       .filter((r) => r.triggers.some((t) => t !== 'trigger.manual'));
-    return { items };
+    const page = requestedPage(query);
+    const items = page ? filtered.slice(page.offset, page.offset + page.pageSize) : filtered;
+    return { items, ...pageFields(filtered.length, page) };
   }
 
   /* ── Import / export ───────────────────────────────────────── */

@@ -1,6 +1,7 @@
 import { ConflictError } from '../errors/conflict-error.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
-import { money, qty } from '../supply/common.js';
+import { addDaysIso, money, qty, todayIso } from '../supply/common.js';
+import { AVAILABLE_SQL } from './common.js';
 
 type Settings = { approvalDiscountPct: number; marginFloorPct: number };
 
@@ -34,7 +35,7 @@ export async function refreshOrderControls(tx: SqlExecutor, workspaceId: string,
   if (revenue > 0 && cost > 0) {
     const marginPct = ((revenue - cost) / revenue) * 100;
     if (marginPct < settings.marginFloorPct) {
-      reasons.push(`Margin ${marginPct.toFixed(1)}% is below the ${settings.marginFloorPct}% floor`);
+      reasons.push(`Margin ${Math.round(marginPct)}% is below the ${settings.marginFloorPct}% floor`);
     }
   }
   const [order] = await tx.query<{ approvalStatus: string }>(
@@ -66,6 +67,65 @@ export async function assertOrderDeskReady(tx: SqlExecutor, orderId: string): Pr
       approvalStatus: order.approvalStatus,
     });
   }
+}
+
+/**
+ * Stamps the order promise date from available-to-promise: free stock, then inbound receipts, then lead time.
+ * The order date is the latest line date, and never earlier than a shipping promise already on the order.
+ */
+export async function stampOrderPromise(tx: SqlExecutor, workspaceId: string, orderId: string): Promise<string | null> {
+  const [order] = await tx.query<{ warehouseId: string; promisedDate: string | null }>(
+    `SELECT warehouse_id AS "warehouseId", promised_date::text AS "promisedDate" FROM sls_orders WHERE id = $1 AND workspace_id = $2`,
+    [orderId, workspaceId],
+  );
+  if (!order) return null;
+  const lines = await tx.query<{ itemId: string | null; quantity: number; leadTimeDays: number | null }>(
+    `SELECT l.item_id AS "itemId", l.quantity::float AS quantity, i.lead_time_days AS "leadTimeDays"
+       FROM sls_order_lines l LEFT JOIN scm_items i ON i.id = l.item_id
+      WHERE l.order_id = $1`,
+    [orderId],
+  );
+  let latest = todayIso();
+  for (const line of lines) {
+    if (!line.itemId || line.quantity <= 0) continue;
+    const date = await promiseDateFor(tx, workspaceId, line.itemId, line.quantity, order.warehouseId, line.leadTimeDays);
+    if (date > latest) latest = date;
+  }
+  const promised = order.promisedDate && order.promisedDate > latest ? order.promisedDate : latest;
+  await tx.query(`UPDATE sls_orders SET promised_date = $2, updated_at = now() WHERE id = $1`, [orderId, promised]);
+  return promised;
+}
+
+async function promiseDateFor(
+  tx: SqlExecutor,
+  workspaceId: string,
+  itemId: string,
+  quantity: number,
+  warehouseId: string,
+  leadTimeDays: number | null,
+): Promise<string> {
+  const [stock] = await tx.query<{ available: number }>(`SELECT ${AVAILABLE_SQL('$1', '$2')}::float AS available`, [itemId, warehouseId]);
+  let remaining = Math.max(quantity - (stock?.available ?? 0), 0);
+  if (remaining <= 0) return todayIso();
+  const inbound = await tx.query<{ qty: number; expected: string | null }>(
+    `SELECT greatest(pl.quantity * pl.conversion_factor - pl.received_qty, 0)::float AS qty,
+            p.expected_delivery_date::text AS expected
+       FROM scm_po_lines pl
+       JOIN scm_purchase_orders p ON p.id = pl.po_id
+      WHERE pl.item_id = $1 AND p.workspace_id = $2 AND p.deleted_at IS NULL
+        AND p.status IN ('sent','confirmed','partially_received')
+        AND p.delivery_warehouse_id = $3
+        AND greatest(pl.quantity * pl.conversion_factor - pl.received_qty, 0) > 0
+      ORDER BY p.expected_delivery_date NULLS LAST`,
+    [itemId, workspaceId, warehouseId],
+  );
+  let promiseDate = todayIso();
+  for (const row of inbound) {
+    remaining -= row.qty;
+    if (row.expected) promiseDate = row.expected;
+    if (remaining <= 0) return promiseDate;
+  }
+  return addDaysIso(todayIso(), leadTimeDays ?? 14);
 }
 
 /** Applies a live promotion code to every matching draft line and stores the code on the order. */
@@ -121,7 +181,7 @@ export async function applyPromotionCode(tx: SqlExecutor, workspaceId: string, o
   await tx.query(
     `UPDATE sls_orders
         SET promotion_id = $2, promotion_code = $3,
-            subtotal = $4, discount_total = $5, tax_total = $6, total = $7 + freight_amount, updated_at = now()
+            subtotal = $4, discount_total = $5, tax_total = $6, total = $7::numeric + freight_amount + surcharge_amount, updated_at = now()
       WHERE id = $1`,
     [orderId, promo.id, code.trim().toUpperCase(), totals?.subtotal ?? 0, totals?.discount ?? 0, totals?.tax ?? 0, money((totals?.subtotal ?? 0) + (totals?.tax ?? 0))],
   );

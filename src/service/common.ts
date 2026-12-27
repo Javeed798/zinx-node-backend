@@ -13,9 +13,24 @@ export const SVC_SLUGS = {
   knowledge: 'service.knowledge',
   billing: 'service.billing',
   portal: 'service.portal',
+  email: 'service.email',
+  chat: 'service.chat',
+  csat: 'service.csat',
+  field: 'service.field',
+  fieldTech: 'service.field-tech',
+  warranties: 'service.warranties',
 } as const;
 
-export const SVC_PREFIXES: Record<string, string> = { svc_ticket: 'TKT' };
+export const SVC_PREFIXES: Record<string, string> = {
+  svc_ticket: 'TKT',
+  fsm_work_order: 'FSM',
+  wty_record: 'WTY',
+  wty_claim: 'CLM',
+  wty_contract: 'SCT',
+};
+
+export const WORK_ORDER_STATUSES = ['draft', 'scheduled', 'dispatched', 'in_progress', 'completed', 'cancelled'] as const;
+export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 
 export const TICKET_STATUSES = ['new', 'open', 'pending', 'resolved', 'closed'] as const;
 export const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
@@ -88,7 +103,7 @@ export class ServiceAccess {
 export function svcAudit(
   tx: SqlExecutor,
   scope: ServiceScope,
-  entity: 'svc_ticket' | 'svc_sla_policy' | 'svc_kb_article',
+  entity: 'svc_ticket' | 'svc_sla_policy' | 'svc_kb_article' | 'fsm_work_order' | 'fsm_technician' | 'wty_record' | 'wty_claim' | 'wty_contract',
   entityId: string,
   action: string,
   data: Record<string, unknown> = {},

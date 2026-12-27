@@ -12,6 +12,7 @@ export type DataTableRow = {
   name: string;
   createdAt: string;
   updatedAt: string;
+  rowCount?: number;
 };
 
 export type DataRowRecord = {
@@ -55,6 +56,75 @@ export class AutomationDataTableRepository {
       order: { name: 'ASC' },
     });
     return rows.map(toDataTableRow);
+  }
+
+  async listWithCounts(
+    sql: SqlExecutor,
+    workspaceId: string,
+    filter: { q?: string; skip?: number; take?: number } = {},
+  ): Promise<DataTableRow[]> {
+    const params: unknown[] = [workspaceId];
+    let where = `t.workspace_id = $1 AND t.deleted_at IS NULL`;
+    if (filter.q) {
+      params.push(`%${filter.q}%`);
+      where += ` AND t.name ILIKE $${params.length}`;
+    }
+    let limit = '';
+    if (filter.take != null) {
+      params.push(filter.take, filter.skip ?? 0);
+      limit = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    }
+    return sql.query<DataTableRow>(
+      `SELECT t.id,
+              t.name,
+              t.created_at AS "createdAt",
+              t.updated_at AS "updatedAt",
+              COALESCE(COUNT(r.id), 0)::int AS "rowCount"
+         FROM automation_data_tables t
+         LEFT JOIN automation_data_rows r ON r.table_id = t.id
+        WHERE ${where}
+        GROUP BY t.id
+        ORDER BY t.name ASC${limit}`,
+      params,
+    );
+  }
+
+  async countTables(sql: SqlExecutor, workspaceId: string, q = '') {
+    const params: unknown[] = [workspaceId];
+    let where = `workspace_id = $1 AND deleted_at IS NULL`;
+    if (q) {
+      params.push(`%${q}%`);
+      where += ` AND name ILIKE $${params.length}`;
+    }
+    const found = await sql.query<{ count: number; rowTotal: number }>(
+      `SELECT count(*)::int AS count,
+              coalesce(sum((SELECT count(*) FROM automation_data_rows r WHERE r.table_id = t.id)), 0)::int AS "rowTotal"
+         FROM automation_data_tables t
+        WHERE ${where}`,
+      params,
+    );
+    return { count: found[0]?.count ?? 0, rows: found[0]?.rowTotal ?? 0 };
+  }
+
+  async rename(sql: SqlExecutor, workspaceId: string, id: string, name: string): Promise<DataTableRow | null> {
+    await sql.query(
+      `UPDATE automation_data_tables
+          SET name = $3, updated_at = now()
+        WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      [workspaceId, id, name],
+    );
+    return this.find(sql, workspaceId, id);
+  }
+
+  async softDelete(sql: SqlExecutor, workspaceId: string, id: string): Promise<boolean> {
+    const rows = await sql.query<{ id: string }>(
+      `UPDATE automation_data_tables
+          SET deleted_at = now(), updated_at = now()
+        WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+        RETURNING id`,
+      [workspaceId, id],
+    );
+    return rows.length > 0;
   }
 
   async find(sql: SqlExecutor, workspaceId: string, id: string): Promise<DataTableRow | null> {

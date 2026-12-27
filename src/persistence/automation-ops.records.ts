@@ -20,6 +20,9 @@ export class AutomationOpsSettingsRecord {
   @Column({ type: 'int', name: 'sla_minutes' })
   slaMinutes!: number;
 
+  @Column({ type: 'boolean', name: 'async_runs' })
+  asyncRuns!: boolean;
+
   @Column({ type: 'uuid', name: 'updated_by', nullable: true })
   updatedBy!: string | null;
 

@@ -12,7 +12,7 @@ import type { SupplyAccess, SupplyScope } from '../../supply/access.js';
 import { contains, money, nextNumber, pageFrom, paged, Params, qty } from '../../supply/common.js';
 import type { Actor } from '../../types/actor.js';
 import { AVAILABLE_SQL, EXPOSURE_SQL, ISO_DATE, priceLine, RETURNED_SQL, SLS_PREFIXES, SLS_SLUGS as S, slsAudit, totals } from '../common.js';
-import { assertOrderDeskReady, refreshOrderControls } from '../desk-controls.js';
+import { assertOrderDeskReady, refreshOrderControls, stampOrderPromise } from '../desk-controls.js';
 import type { SalesStock } from '../stock.js';
 import { creditCheck } from './customers.service.js';
 import { PRICE_TIERS_SQL } from './pricing.service.js';
@@ -51,6 +51,10 @@ export const orderBody = z.object({
   overrideCredit: z.boolean().default(false),
 });
 export const orderPatch = orderBody.omit({ confirm: true, overrideCredit: true }).partial();
+export const cancelOrderBody = z.object({
+  reason: z.enum(['price', 'lead_time', 'competitor', 'customer_request', 'duplicate', 'other']).optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+});
 export const orderListQuery = z.object({
   status: z.enum([...STATUSES, 'open', 'to_deliver', 'to_invoice', 'backorder', 'all']).optional(),
   companyId: z.string().uuid().optional(),
@@ -307,7 +311,8 @@ export class OrdersService {
               o.confirmed_at AS "confirmedAt", o.completed_at AS "completedAt", o.cancelled_at AS "cancelledAt",
               o.hold_status AS "holdStatus", o.hold_reason AS "holdReason", o.approval_status AS "approvalStatus",
               o.approval_reasons AS "approvalReasons", o.promotion_code AS "promotionCode", o.freight_amount::float AS "freightAmount",
-              o.promised_date::text AS "promisedDate", o.contract_id AS "contractId",
+              o.promised_date::text AS "promisedDate", o.contract_id AS "contractId", o.shipping_method_id AS "shippingMethodId",
+              o.surcharge_amount::float AS "surchargeAmount", o.incoterm, o.cancel_reason AS "cancelReason", o.ship_to_id AS "shipToId",
               o.created_at AS "createdAt", trim(concat_ws(' ', cu.first_name, cu.last_name)) AS "createdByName",
               coalesce((SELECT sum(v.amount - v.amount_paid) FROM crm_invoices v
                          WHERE v.company_id = o.company_id AND v.status = 'sent' AND v.deleted_at IS NULL), 0)::float AS "customerOutstanding"
@@ -322,9 +327,13 @@ export class OrdersService {
     );
     const order = rows[0];
     if (!order) throw new NotFoundError('Sales order', id);
-    const lines = await tx.query<{ quantity: number; deliveredQty: number; invoicedQty: number; netAmount: number; cogsValue: number; stock: boolean }>(
+    const lines = await tx.query<{
+      itemId: string | null; description: string; quantity: number; unitPrice: number; discountPct: number; taxRate: number;
+      deliveredQty: number; invoicedQty: number; netAmount: number; cogsValue: number; stock: boolean;
+      fulfillment: 'stock' | 'drop_ship'; dropShipVendorId: string | null;
+    }>(
       `SELECT l.id, l.line_no AS "lineNo", l.item_id AS "itemId", i.sku, i.name AS "itemName", i.item_type AS "itemType", u.code AS uom,
-              l.description, l.quantity::float AS quantity, l.unit_price::float AS "unitPrice", l.discount_pct::float AS "discountPct",
+              l.description, l.customer_sku AS "customerSku", l.quantity::float AS quantity, l.unit_price::float AS "unitPrice", l.discount_pct::float AS "discountPct",
               l.tax_rate::float AS "taxRate", l.net_amount::float AS "netAmount", l.tax_amount::float AS "taxAmount",
               l.delivered_qty::float AS "deliveredQty", l.cogs_value::float AS "cogsValue",
               ${INVOICED_SQL('l')}::float AS "invoicedQty", ${RESERVED_SQL('l')}::float AS "reservedQty", ${RETURNED_SQL('l')}::float AS "returnedQty",
@@ -459,7 +468,7 @@ export class OrdersService {
         body.shipTo ?? company.shipTo, body.billTo ?? company.billTo, body.notes ?? null, scope.actor.userId, body.priority ?? 0,
       ],
     );
-    await this.writeLines(tx, scope.workspaceId, id, lines);
+    await this.writeLines(tx, scope.workspaceId, id, body.companyId, lines);
     await refreshOrderControls(tx, scope.workspaceId, id);
     await slsAudit(tx, scope, 'sls_order', id, 'created', { total: t.total, quoteId: link.quoteId ?? null }, number);
     return id;
@@ -504,8 +513,9 @@ export class OrdersService {
         set('discount_total', t.discount);
         set('tax_total', t.tax);
         set('total', t.total);
+        sets[sets.length - 1] = `total = $${p.values.length}::numeric + freight_amount + surcharge_amount`;
         await tx.query(`DELETE FROM sls_order_lines WHERE order_id = $1`, [id]);
-        await this.writeLines(tx, workspaceId, id, lines);
+        await this.writeLines(tx, workspaceId, id, body.companyId ?? order.companyId, lines);
       }
       if (sets.length) await tx.query(`UPDATE sls_orders SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, p.values);
       if (body.lines) {
@@ -547,6 +557,10 @@ export class OrdersService {
     await refreshOrderControls(tx, scope.workspaceId, id);
     await assertOrderDeskReady(tx, id);
     const [{ total } = { total: 0 }] = await tx.query<{ total: number }>(`SELECT total::float AS total FROM sls_orders WHERE id = $1`, [id]);
+    const [floor] = await tx.query<{ min: number }>(`SELECT coalesce(min_order_amount, 0)::float AS min FROM sls_desk_settings WHERE workspace_id = $1`, [scope.workspaceId]);
+    if ((floor?.min ?? 0) > 0 && total + 0.005 < (floor?.min ?? 0)) {
+      throw new ConflictError('SLS_ORDER_MINIMUM', `This order is below the minimum of ${floor?.min}`);
+    }
     const credit = await creditCheck(tx, order.companyId, total);
     if (credit.blocked) {
       if (!overrideCredit) throw new ConflictError('SLS_CREDIT_BLOCK', credit.reason ?? 'Credit check failed', { credit });
@@ -557,6 +571,7 @@ export class OrdersService {
       `UPDATE sls_order_lines l SET delivered_qty = l.quantity WHERE l.order_id = $1 AND l.fulfillment = 'stock' AND NOT ${STOCK_LINE_SQL('l')}`,
       [id],
     );
+    await stampOrderPromise(tx, scope.workspaceId, id);
     await tx.query(`UPDATE sls_orders SET status = 'confirmed', confirmed_at = now(), updated_at = now() WHERE id = $1`, [id]);
     const reserved = await this.reserveOpen(tx, scope, { ...order, status: 'confirmed' });
     await slsAudit(tx, scope, 'sls_order', id, 'confirmed', { reserved }, order.number);
@@ -586,7 +601,7 @@ export class OrdersService {
     return qty([...got.values()].reduce((s, v) => s + v, 0));
   }
 
-  async cancel(actor: Actor, workspaceId: string, id: string) {
+  async cancel(actor: Actor, workspaceId: string, id: string, body: { reason?: string | null; note?: string | null } = {}) {
     return this.sql.run(async (tx) => {
       const scope = await this.access.scope(tx, actor, workspaceId, S.orders);
       const order = await this.lock(tx, workspaceId, id);
@@ -602,8 +617,11 @@ export class OrdersService {
       await this.guardDropShipPos(tx, id, 'cancelling the order');
       await tx.query(`UPDATE sls_deliveries SET status = 'cancelled', updated_at = now() WHERE order_id = $1 AND status = 'draft'`, [id]);
       const released = await this.stock.release(tx, scope, await this.lineIds(tx, id), `Sales order ${order.number} cancelled`);
-      await tx.query(`UPDATE sls_orders SET status = 'cancelled', cancelled_at = now(), updated_at = now() WHERE id = $1`, [id]);
-      await slsAudit(tx, scope, 'sls_order', id, 'cancelled', { released }, order.number);
+      await tx.query(
+        `UPDATE sls_orders SET status = 'cancelled', cancelled_at = now(), cancel_reason = $2, cancel_note = $3, updated_at = now() WHERE id = $1`,
+        [id, body.reason ?? 'customer_request', body.note ?? null],
+      );
+      await slsAudit(tx, scope, 'sls_order', id, 'cancelled', { released, reason: body.reason ?? 'customer_request' }, order.number);
       return this.loadOrder(tx, scope, id);
     });
   }
@@ -679,15 +697,23 @@ export class OrdersService {
     });
   }
 
-  private async writeLines(tx: SqlExecutor, workspaceId: string, orderId: string, lines: Awaited<ReturnType<OrdersService['resolveLines']>>) {
+  private async writeLines(tx: SqlExecutor, workspaceId: string, orderId: string, companyId: string, lines: Awaited<ReturnType<OrdersService['resolveLines']>>) {
+    const itemIds = [...new Set(lines.map((line) => line.itemId).filter((id): id is string => !!id))];
+    const mapped = itemIds.length
+      ? await tx.query<{ itemId: string; customerSku: string }>(
+        `SELECT item_id AS "itemId", customer_sku AS "customerSku" FROM sls_customer_items WHERE company_id = $1 AND item_id = ANY($2::uuid[])`,
+        [companyId, itemIds],
+      )
+      : [];
+    const skuByItem = new Map(mapped.map((row) => [row.itemId, row.customerSku]));
     for (const [i, l] of lines.entries()) {
       const p = priceLine(l);
       await tx.query(
         `INSERT INTO sls_order_lines (id, order_id, workspace_id, line_no, item_id, description, quantity, unit_price, discount_pct, tax_rate, net_amount, tax_amount,
-                                      fulfillment, drop_ship_vendor_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+                                      fulfillment, drop_ship_vendor_id, customer_sku)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [randomUUID(), orderId, workspaceId, i + 1, l.itemId, l.description, l.quantity, l.unitPrice, l.discountPct, l.taxRate, p.net, p.tax,
-          l.fulfillment, l.dropShipVendorId],
+          l.fulfillment, l.dropShipVendorId, l.itemId ? skuByItem.get(l.itemId) ?? null : null],
       );
     }
   }

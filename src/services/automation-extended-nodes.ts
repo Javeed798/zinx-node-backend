@@ -2,7 +2,9 @@ import { createHmac } from 'node:crypto';
 
 import type { WorkflowGraph } from '../dtos/automation.schema.js';
 import { aiCredFromSecret, chatCompletion } from './automation-ai.js';
+import { extractHtml, parseCsv, stringifyCsv } from './automation-data-nodes.js';
 import { evaluateCondition, formatDate, renderValue } from './automation-expressions.js';
+import { applyHttpCredential } from './automation-oauth.js';
 
 type GraphNode = WorkflowGraph['nodes'][number] & { data?: Record<string, unknown> };
 type RunJson = Record<string, unknown>;
@@ -56,6 +58,9 @@ export const EXTENDED_NODE_TYPES = [
   'action.crypto.hmac',
   'action.crypto.jwt',
   'action.custom.call',
+  'action.csv.parse',
+  'action.csv.stringify',
+  'action.html.extract',
 ] as const;
 
 const EXTENDED = new Set<string>(EXTENDED_NODE_TYPES);
@@ -778,7 +783,8 @@ export async function runExtendedNode(
       const credId = typeof data(node).credentialId === 'string' ? String(data(node).credentialId) : '';
       if (credId && deps.resolveCredential) {
         const cred = await deps.resolveCredential(credId);
-        if (typeof cred?.apiKey === 'string') headers.Authorization = `Bearer ${cred.apiKey}`;
+        await applyHttpCredential(headers, cred);
+        if (!headers.Authorization && typeof cred?.apiKey === 'string') headers.Authorization = `Bearer ${cred.apiKey}`;
       }
       const res = await fetch(url, {
         method: 'POST',
@@ -835,6 +841,28 @@ export async function runExtendedNode(
       const result = await deps.runCustomConnector(connectorId, operation, json);
       const out = target(node, 'connector');
       return { json: { ...json, [out]: result.body, connectorStatus: result.status }, handle: null, output: result };
+    }
+
+    case 'action.csv.parse': {
+      const raw = text(node, json, 'source', '') || (typeof json.csv === 'string' ? json.csv : typeof json.body === 'string' ? json.body : '');
+      const rows = parseCsv(raw, text(node, json, 'delimiter', ',') || ',');
+      const out = target(node, 'rows');
+      return { json: { ...json, [out]: rows, rowCount: rows.length }, items: rows, handle: null, output: { [out]: rows, rowCount: rows.length } };
+    }
+
+    case 'action.csv.stringify': {
+      const field = text(node, json, 'sourceField', 'rows');
+      const source = field ? (json[field] ?? json.items ?? json) : json;
+      const csv = stringifyCsv(source, text(node, json, 'delimiter', ',') || ',');
+      const out = target(node, 'csv');
+      return { json: { ...json, [out]: csv }, handle: null, output: { [out]: csv } };
+    }
+
+    case 'action.html.extract': {
+      const html = text(node, json, 'source', '') || (typeof json.html === 'string' ? json.html : typeof json.body === 'string' ? json.body : '');
+      const extracted = extractHtml(html, text(node, json, 'selector', ''));
+      const out = target(node, 'extracted');
+      return { json: { ...json, [out]: extracted }, handle: null, output: extracted };
     }
 
     default:

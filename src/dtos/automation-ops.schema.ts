@@ -6,6 +6,7 @@ export const opsSettingsBodySchema = z.object({
   useProductionGraph: z.boolean().optional(),
   maxConcurrentRuns: z.number().int().min(1).max(500).optional(),
   slaMinutes: z.number().int().min(1).max(1440).optional(),
+  asyncRuns: z.boolean().optional(),
 });
 export type OpsSettingsBody = z.output<typeof opsSettingsBodySchema>;
 

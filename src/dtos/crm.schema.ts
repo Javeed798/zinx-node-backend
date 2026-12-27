@@ -139,6 +139,17 @@ export const updateQuoteBodySchema = z.object({
 });
 export type UpdateQuoteBody = z.output<typeof updateQuoteBodySchema>;
 
+const leadFormFieldsSchema = z
+  .array(
+    z.object({
+      key: z.string().trim().min(1).max(40).regex(/^[a-z0-9_]+$/),
+      label: z.string().trim().min(1).max(80),
+      type: z.enum(['text', 'textarea']).default('text'),
+      required: z.boolean().default(false),
+    }),
+  )
+  .max(12);
+
 export const createLeadFormBodySchema = z.object({
   name: z.string().trim().min(1).max(120),
   slug: z
@@ -148,8 +159,14 @@ export const createLeadFormBodySchema = z.object({
     .max(80)
     .regex(/^[a-z0-9-]+$/),
   defaultSource: z.string().trim().max(120).optional().nullable(),
+  fields: leadFormFieldsSchema.optional(),
 });
 export type CreateLeadFormBody = z.output<typeof createLeadFormBodySchema>;
+
+export const updateLeadFormBodySchema = z.object({
+  fields: leadFormFieldsSchema,
+});
+export type UpdateLeadFormBody = z.output<typeof updateLeadFormBodySchema>;
 
 export const leadCaptureBodySchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -158,6 +175,7 @@ export const leadCaptureBodySchema = z.object({
   phone: z.string().trim().max(40).optional().nullable(),
   companyName: z.string().trim().max(200).optional().nullable(),
   notes: z.string().trim().max(8000).optional().nullable(),
+  extras: z.record(z.string(), z.string().trim().max(2000)).optional(),
 });
 export type LeadCaptureBody = z.output<typeof leadCaptureBodySchema>;
 

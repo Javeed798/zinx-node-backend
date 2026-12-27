@@ -84,6 +84,8 @@ export type ExecutionRow = {
   finishedAt: string | null;
   errorMessage: string | null;
   runData: Record<string, unknown>;
+  triggerData?: unknown;
+  startedBy?: string | null;
 };
 
 function toWorkflowRow(row: AutomationWorkflowRecord): WorkflowRow {
@@ -607,10 +609,10 @@ export class AutomationExecutionRepository {
   }
 
   async find(sql: SqlExecutor, workspaceId: string, id: string) {
-    const rows = await sql.query<ExecutionRow & { triggerData: unknown }>(
+    const rows = await sql.query<ExecutionRow>(
       `SELECT e.id, e.workflow_id AS "workflowId", w.name AS "workflowName", e.status, e.mode,
               e.started_at AS "startedAt", e.finished_at AS "finishedAt", e.error_message AS "errorMessage",
-              e.run_data AS "runData", e.trigger_data AS "triggerData"
+              e.run_data AS "runData", e.trigger_data AS "triggerData", e.started_by AS "startedBy"
          FROM automation_executions e
          JOIN automation_workflows w ON w.id = e.workflow_id
         WHERE e.workspace_id = $1 AND e.id = $2`,
@@ -659,6 +661,21 @@ export class AutomationExecutionRepository {
     );
   }
 
+  async markRunning(sql: SqlExecutor, workspaceId: string, id: string): Promise<void> {
+    await sql.query(
+      `UPDATE automation_executions SET status = 'running', finished_at = NULL
+        WHERE workspace_id = $1 AND id = $2`,
+      [workspaceId, id],
+    );
+  }
+
+  async attachRunData(sql: SqlExecutor, workspaceId: string, id: string, runData: Record<string, unknown>): Promise<void> {
+    await sql.query(
+      `UPDATE automation_executions SET run_data = $3 WHERE workspace_id = $1 AND id = $2`,
+      [workspaceId, id, JSON.stringify(runData)],
+    );
+  }
+
   /** Atomically claims a waiting run so two reviewers cannot resume it twice. */
   async claimWaiting(sql: SqlExecutor, workspaceId: string, id: string): Promise<boolean> {
     const rows = await sql.query<{ id: string }>(
@@ -670,7 +687,7 @@ export class AutomationExecutionRepository {
     return rows.length > 0;
   }
 
-  async listWaiting(sql: SqlExecutor, workspaceId: string, limit: number) {
+  async listWaiting(sql: SqlExecutor, workspaceId: string, limit: number, offset = 0) {
     return sql.query<ExecutionRow>(
       `SELECT e.id, e.workflow_id AS "workflowId", w.name AS "workflowName", e.status, e.mode,
               e.started_at AS "startedAt", e.finished_at AS "finishedAt", e.error_message AS "errorMessage",
@@ -678,9 +695,20 @@ export class AutomationExecutionRepository {
          FROM automation_executions e
          JOIN automation_workflows w ON w.id = e.workflow_id
         WHERE e.workspace_id = $1 AND e.status = 'waiting'
-        ORDER BY e.started_at DESC LIMIT ${limit}`,
+        ORDER BY e.started_at DESC
+        LIMIT $2 OFFSET $3`,
+      [workspaceId, limit, offset],
+    );
+  }
+
+  async countWaiting(sql: SqlExecutor, workspaceId: string) {
+    const rows = await sql.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+         FROM automation_executions
+        WHERE workspace_id = $1 AND status = 'waiting'`,
       [workspaceId],
     );
+    return rows[0]?.count ?? 0;
   }
 
   async countByStatus(
@@ -718,19 +746,66 @@ export class AutomationExecutionRepository {
 }
 
 export class AutomationCredentialRepository {
-  async list(sql: SqlExecutor, workspaceId: string) {
-    // return sql.query<CredentialRow>(
-    //   `SELECT id, name, type, created_at AS "createdAt", updated_at AS "updatedAt"
-    //      FROM automation_credentials
-    //     WHERE workspace_id = $1 AND deleted_at IS NULL
-    //     ORDER BY name ASC`,
-    //   [workspaceId],
-    // );
-    const rows = await orm().find(AutomationCredentialRecord, {
-      where: { workspaceId, deletedAt: IsNull() },
-      order: { name: 'ASC' },
-    });
-    return rows.map(toCredentialRow);
+  async list(
+    sql: SqlExecutor,
+    workspaceId: string,
+    filter: { q?: string; type?: string; skip?: number; take?: number } = {},
+  ) {
+    const params: unknown[] = [workspaceId];
+    let where = `workspace_id = $1 AND deleted_at IS NULL`;
+    if (filter.q) {
+      params.push(`%${filter.q}%`);
+      where += ` AND name ILIKE $${params.length}`;
+    }
+    if (filter.type === 'app') where += ` AND type LIKE 'app:%'`;
+    else if (filter.type) {
+      params.push(filter.type);
+      where += ` AND type = $${params.length}`;
+    }
+    let limit = '';
+    if (filter.take != null) {
+      params.push(filter.take, filter.skip ?? 0);
+      limit = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    }
+    return sql.query<CredentialRow>(
+      `SELECT id, name, type, created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM automation_credentials
+        WHERE ${where}
+        ORDER BY name ASC${limit}`,
+      params,
+    );
+  }
+
+  async count(sql: SqlExecutor, workspaceId: string, filter: { q?: string; type?: string } = {}) {
+    const params: unknown[] = [workspaceId];
+    let where = `workspace_id = $1 AND deleted_at IS NULL`;
+    if (filter.q) {
+      params.push(`%${filter.q}%`);
+      where += ` AND name ILIKE $${params.length}`;
+    }
+    if (filter.type === 'app') where += ` AND type LIKE 'app:%'`;
+    else if (filter.type) {
+      params.push(filter.type);
+      where += ` AND type = $${params.length}`;
+    }
+    const rows = await sql.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM automation_credentials WHERE ${where}`,
+      params,
+    );
+    return rows[0]?.count ?? 0;
+  }
+
+  async summary(sql: SqlExecutor, workspaceId: string) {
+    const rows = await sql.query<{ total: number; apps: number; oauth: number; types: string[] | null }>(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE type LIKE 'app:%')::int AS apps,
+              count(*) FILTER (WHERE type = 'oauth2')::int AS oauth,
+              coalesce(array_agg(DISTINCT CASE WHEN type LIKE 'app:%' THEN 'app' ELSE type END), '{}') AS types
+         FROM automation_credentials
+        WHERE workspace_id = $1 AND deleted_at IS NULL`,
+      [workspaceId],
+    );
+    return rows[0] ?? { total: 0, apps: 0, oauth: 0, types: [] };
   }
 
   async find(sql: SqlExecutor, workspaceId: string, id: string) {

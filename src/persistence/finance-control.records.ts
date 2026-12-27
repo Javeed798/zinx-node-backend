@@ -25,6 +25,12 @@ export class FinControlSettingsRecord {
   @Column({ type: 'uuid', name: 'default_tax_code_id', nullable: true })
   defaultTaxCodeId!: string | null;
 
+  @Column({ type: 'numeric', name: 'deferred_tax_rate', transformer: numeric })
+  deferredTaxRate!: number;
+
+  @Column({ type: 'numeric', name: 'withholding_rate', transformer: numeric })
+  withholdingRate!: number;
+
   @Column({ type: 'uuid', name: 'updated_by', nullable: true })
   updatedBy!: string | null;
 
@@ -243,6 +249,18 @@ export class FinTaxReturnRecord {
 
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  regime!: string | null;
+
+  @Column({ type: 'jsonb', default: {} })
+  boxes!: Record<string, number>;
+
+  @Column({ type: 'numeric', name: 'invoice_output', nullable: true, transformer: numeric })
+  invoiceOutput!: number | null;
+
+  @Column({ type: 'numeric', name: 'invoice_input', nullable: true, transformer: numeric })
+  invoiceInput!: number | null;
 
   @Column({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;

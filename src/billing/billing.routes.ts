@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
+import { readPage } from '../http/page.js';
 import { zodDetails } from '../http/zod-details.js';
 import type { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
 import type { RequirePlatformOwnerMiddleware } from '../middleware/require-platform-owner.middleware.js';
@@ -44,7 +45,8 @@ export function createBillingRouters(input: {
     res.json(await input.billing.subscription(actorOf(req)));
   });
   staff.get('/invoices', async (req, res) => {
-    res.json(await input.billing.invoices(actorOf(req)));
+    const page = req.query.page === undefined ? undefined : readPage(req.query);
+    res.json(await input.billing.invoices(actorOf(req), page));
   });
   staff.get('/payments/:txnid', async (req, res) => {
     res.json(await input.billing.payment(actorOf(req), String(req.params.txnid ?? '')));

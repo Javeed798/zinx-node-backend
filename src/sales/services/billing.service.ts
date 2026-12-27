@@ -10,6 +10,7 @@ import type { UnitOfWork } from '../../platform/sql/unit-of-work.js';
 import type { SupplyAccess, SupplyScope } from '../../supply/access.js';
 import { addDaysIso, contains, money, nextNumber, pageFrom, paged, Params, qty, todayIso } from '../../supply/common.js';
 import type { Actor } from '../../types/actor.js';
+import { applyInvoiceTax, cancelInvoiceEinvoice, issueInvoiceEinvoice } from '../../finance/invoice-tax.js';
 import { ISO_DATE, PAYMENT_METHODS, priceLine, SLS_PREFIXES, SLS_SLUGS as S, slsAudit, totals } from '../common.js';
 import { INVOICED_SQL, refreshOrderStatus, STOCK_LINE_SQL, TARGET_SQL } from './orders.service.js';
 
@@ -105,10 +106,46 @@ export class BillingService {
   }
 
   async invoice(actor: Actor, workspaceId: string, id: string) {
-    return this.sql.read(async (tx) => {
+    return this.sql.run(async (tx) => {
       const scope = await this.access.scope(tx, actor, workspaceId, S.invoices);
+      await applyInvoiceTax(tx, workspaceId, id, { currency: scope.settings.baseCurrency });
       return this.loadInvoice(tx, scope, id);
     });
+  }
+
+  /** Freight is billed once, on the first invoice raised against the order. */
+  private async addFreightOnce(tx: SqlExecutor, workspaceId: string, orderId: string, invoiceId: string) {
+    const [order] = await tx.query<{ freight: number; surcharge: number }>(
+      `SELECT freight_amount::float AS freight, surcharge_amount::float AS surcharge FROM sls_orders WHERE id = $1`,
+      [orderId],
+    );
+    if (!order || (order.freight <= 0 && order.surcharge <= 0)) return;
+    const [prior] = await tx.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM crm_invoices
+        WHERE sales_order_id = $1 AND id <> $2 AND status <> 'void' AND deleted_at IS NULL`,
+      [orderId, invoiceId],
+    );
+    if ((prior?.n ?? 0) > 0) return;
+    const [line] = await tx.query<{ n: number }>(`SELECT coalesce(max(line_no), 0)::int AS n FROM sls_invoice_lines WHERE invoice_id = $1`, [invoiceId]);
+    let lineNo = line?.n ?? 0;
+    let extra = 0;
+    for (const charge of [{ name: 'Freight', amount: order.freight }, { name: 'Surcharge', amount: order.surcharge }]) {
+      if (charge.amount <= 0) continue;
+      lineNo += 1;
+      extra += charge.amount;
+      await tx.query(
+        `INSERT INTO sls_invoice_lines (id, invoice_id, workspace_id, line_no, order_line_id, item_id, description, quantity, unit_price,
+                                        discount_pct, tax_rate, net_amount, tax_amount)
+         VALUES ($1,$2,$3,$4,NULL,NULL,$5,1,$6,0,0,$6,0)`,
+        [randomUUID(), invoiceId, workspaceId, lineNo, charge.name, charge.amount],
+      );
+    }
+    if (extra > 0) {
+      await tx.query(
+        `UPDATE crm_invoices SET subtotal = coalesce(subtotal, 0) + $2, amount = amount + $2, updated_at = now() WHERE id = $1`,
+        [invoiceId, extra],
+      );
+    }
   }
 
   private async loadInvoice(tx: SqlExecutor, scope: SupplyScope, id: string) {
@@ -119,6 +156,12 @@ export class BillingService {
               x.currency, coalesce(x.subtotal, x.amount)::float AS subtotal, x.tax_total::float AS "taxTotal", x.amount::float AS amount,
               x.amount_paid::float AS "amountPaid", ${OUTSTANDING}::float AS outstanding,
               coalesce(x.issued_on, x.created_at::date)::text AS "issuedOn", x.due_on::text AS "dueOn", x.notes,
+              x.place_of_supply AS "placeOfSupply", x.supply_type AS "supplyType", x.tax_regime AS "taxRegime",
+              x.irn, x.irn_ack_no AS "irnAckNo", x.einvoice_status AS "einvoiceStatus", x.einvoice_qr AS "einvoiceQr",
+              x.eway_bill_no AS "ewayBillNo", x.eway_valid_until::text AS "ewayValidUntil", x.reverse_charge AS "reverseCharge",
+              (SELECT coalesce(sum(l.cgst_amount), 0)::float FROM sls_invoice_lines l WHERE l.invoice_id = x.id) AS "cgstTotal",
+              (SELECT coalesce(sum(l.sgst_amount), 0)::float FROM sls_invoice_lines l WHERE l.invoice_id = x.id) AS "sgstTotal",
+              (SELECT coalesce(sum(l.igst_amount), 0)::float FROM sls_invoice_lines l WHERE l.invoice_id = x.id) AS "igstTotal",
               CASE WHEN x.status = 'sent' AND x.due_on < current_date THEN current_date - x.due_on ELSE 0 END AS "daysOverdue",
               (SELECT j.number FROM fin_journal_entries j WHERE j.workspace_id = x.workspace_id AND j.source_type = 'crm_invoice' AND j.source_id = x.id
                 ORDER BY j.created_at DESC LIMIT 1) AS "journalNumber",
@@ -135,7 +178,9 @@ export class BillingService {
     const lines = await tx.query(
       `SELECT l.id, l.line_no AS "lineNo", l.item_id AS "itemId", i.sku, l.description, u.code AS uom, l.quantity::float AS quantity,
               l.unit_price::float AS "unitPrice", l.discount_pct::float AS "discountPct", l.tax_rate::float AS "taxRate",
-              l.net_amount::float AS "netAmount", l.tax_amount::float AS "taxAmount"
+              l.net_amount::float AS "netAmount", l.tax_amount::float AS "taxAmount", l.hsn_code AS "hsnCode",
+              l.cgst_amount::float AS "cgstAmount", l.sgst_amount::float AS "sgstAmount", l.igst_amount::float AS "igstAmount",
+              l.vat_amount::float AS "vatAmount", l.sales_tax_amount::float AS "salesTaxAmount"
          FROM sls_invoice_lines l LEFT JOIN scm_items i ON i.id = l.item_id LEFT JOIN scm_uoms u ON u.id = i.stock_uom_id
         WHERE l.invoice_id = $1 ORDER BY l.line_no`,
       [id],
@@ -213,6 +258,8 @@ export class BillingService {
             p.taxRate, amounts.net, amounts.tax],
         );
       }
+      await this.addFreightOnce(tx, workspaceId, order.id, id);
+      await applyInvoiceTax(tx, workspaceId, id, { reprice: true, issue: !body.draft, currency: order.currency });
       await refreshOrderStatus(tx, order.id);
       await slsAudit(tx, scope, 'sls_invoice', id, body.draft ? 'drafted' : 'issued', { orderId: order.id, total: t.total }, number);
       return this.loadInvoice(tx, scope, id);
@@ -228,7 +275,18 @@ export class BillingService {
         `UPDATE crm_invoices SET status = 'sent', issued_on = coalesce(issued_on, current_date), updated_at = now() WHERE id = $1`,
         [id],
       );
+      await applyInvoiceTax(tx, workspaceId, id, { reprice: true, issue: true, currency: invoice.currency });
       await slsAudit(tx, scope, 'sls_invoice', id, 'issued', {}, invoice.number);
+      return this.loadInvoice(tx, scope, id);
+    });
+  }
+
+  async einvoice(actor: Actor, workspaceId: string, id: string) {
+    return this.sql.run(async (tx) => {
+      const scope = await this.access.scope(tx, actor, workspaceId, S.invoices);
+      await applyInvoiceTax(tx, workspaceId, id, { currency: scope.settings.baseCurrency });
+      await issueInvoiceEinvoice(tx, workspaceId, id);
+      await slsAudit(tx, scope, 'sls_invoice', id, 'einvoiced', {}, id);
       return this.loadInvoice(tx, scope, id);
     });
   }
@@ -241,6 +299,7 @@ export class BillingService {
       if (!['draft', 'sent'].includes(invoice.status)) throw new ConflictError('SLS_INVOICE_STATE', `A ${invoice.status} invoice cannot be voided`);
       if (invoice.amountPaid > 0) throw new ConflictError('SLS_INVOICE_PAID', 'Reverse the payments on this invoice first');
       await tx.query(`UPDATE crm_invoices SET status = 'void', updated_at = now() WHERE id = $1`, [id]);
+      await cancelInvoiceEinvoice(tx, id);
       if (invoice.salesOrderId) await refreshOrderStatus(tx, invoice.salesOrderId);
       await slsAudit(tx, scope, 'sls_invoice', id, 'voided', {}, invoice.number);
       return this.loadInvoice(tx, scope, id);

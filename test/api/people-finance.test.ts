@@ -135,6 +135,42 @@ describe('payroll and compensation privacy', () => {
     expect((await h.as(h.admin).get(people('/payroll/overview'))).status).toBe(200);
   });
 
+  it('calculates statutory deductions, posts GL and writes a bank file', async () => {
+    const me = await staff('pay-stat');
+    const created = await h.as(h.admin).post(people('/payroll/runs'), {
+      label: 'E2E statutory',
+      periodStart: '2026-12-01',
+      periodEnd: '2026-12-31',
+    });
+    expect(created.status).toBe(201);
+    const runId = created.body.run.id as string;
+    const lined = await h.as(h.admin).post(people(`/payroll/runs/${runId}/lines`), {
+      employeeId: me.employeeId,
+      grossPay: 20000,
+      calculate: true,
+    });
+    expect(lined.status).toBe(200);
+    const line = lined.body.lines.find((row: { employeeId: string }) => row.employeeId === me.employeeId);
+    expect(Number(line.components.pf)).toBe(1200);
+    expect(Number(line.netPay)).toBeLessThan(20000);
+
+    await h.as(h.admin).patch(people(`/payroll/profiles/${me.employeeId}`), {
+      bankAccount: '1234567890',
+      bankIfsc: 'HDFC0001234',
+      bankName: 'HDFC',
+    });
+
+    const posted = await h.as(h.admin).post(people(`/payroll/runs/${runId}/post`));
+    expect(posted.status).toBe(200);
+    expect(posted.body.run.status).toBe('posted');
+    expect(posted.body.run.journalNumber).toMatch(/^JE-/);
+
+    const file = await h.as(h.admin).get(people(`/payroll/runs/${runId}/bank-file`));
+    expect(file.status).toBe(200);
+    expect(file.body.csv).toContain('HDFC0001234');
+    expect(file.body.csv).toContain('1234567890');
+  });
+
   it('keeps compensation administration to HR', async () => {
     const me = await staff('comp-me');
     expect((await h.as(me).get(people('/compensation/analytics'))).status).toBe(403);

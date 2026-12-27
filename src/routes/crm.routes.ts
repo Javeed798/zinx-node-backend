@@ -68,6 +68,9 @@ export class CrmRoutes {
     const goalsUpdate = permit.require('crm.analytics.goals', AccessLevel.UPDATE).handler;
     const leaderboardRead = permit.require('crm.analytics.leaderboard', AccessLevel.READ).handler;
 
+    this.router.get('/assistant', overviewRead, sales.assistantDesk);
+    this.router.post('/assistant/ask', overviewRead, sales.assistantAsk);
+    this.router.post('/assistant/summaries', overviewRead, sales.assistantSummary);
     this.router.get('/sales/hub', overviewRead, sales.hub);
     this.router.get('/sales/worklist', worklistRead, sales.worklist);
     this.router.get('/sales/forecast', forecastRead, sales.forecast);
@@ -143,6 +146,7 @@ export class CrmRoutes {
     this.router.patch('/invoices/:invoiceId/status', invoicesWrite, controller.updateInvoiceStatus);
     this.router.get('/lead-forms', marketingRead, controller.listLeadForms);
     this.router.post('/lead-forms', marketingWrite, controller.createLeadForm);
+    this.router.patch('/lead-forms/:formId', marketingWrite, controller.updateLeadForm);
     this.router.get('/campaigns', marketingRead, controller.listCampaigns);
     this.router.post('/campaigns', marketingWrite, controller.createCampaign);
     this.router.patch('/campaigns/:campaignId', marketingWrite, controller.updateCampaign);

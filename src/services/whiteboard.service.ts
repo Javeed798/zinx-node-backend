@@ -46,13 +46,14 @@ export class WhiteboardService {
     scope: string,
     projectId: string | null,
     kind: string | null,
-  ): Promise<{ whiteboards: Row[] }> {
+    query: { page?: number; pageSize?: number; q?: string | null } = {},
+  ): Promise<{ whiteboards: Row[]; total: number; page: number; pageSize: number; totalPages: number }> {
     if (kind && !isBoardKind(kind)) throw new AppError('VALIDATION_FAILED', 'Unknown board type', 400);
-    const whiteboards = await this.sql.read(async (tx) => {
+    const listed = await this.sql.read(async (tx) => {
       await this.requireMember(tx, actor, workspaceId);
-      return this.boards.listBoards(tx, workspaceId, scope, actor.userId, projectId, kind);
+      return this.boards.listBoardsPage(tx, workspaceId, scope, actor.userId, projectId, kind, query);
     });
-    return { whiteboards };
+    return { whiteboards: listed.items, total: listed.total, page: listed.page, pageSize: listed.pageSize, totalPages: listed.totalPages };
   }
 
   async create(

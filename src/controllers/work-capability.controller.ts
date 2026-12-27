@@ -2,39 +2,84 @@ import type { Request, Response } from 'express';
 
 import {
   applyTemplateSchema,
+  baselineBodySchema,
+  benefitBodySchema,
+  benefitPatchSchema,
+  changeBodySchema,
+  changeDecideSchema,
+  charterBodySchema,
+  closeoutBodySchema,
   commentEditSchema,
   dealOnboardingSchema,
+  gateBodySchema,
+  gateDecideSchema,
   gitLinkSchema,
   goalBodySchema,
+  guestAcceptSchema,
+  holidayBodySchema,
+  guestInviteSchema,
   idListSchema,
   importTasksSchema,
   intakeFormSchema,
   intakeSubmitSchema,
   intakeTriageSchema,
   labelBodySchema,
+  lessonBodySchema,
   linkBodySchema,
+  meetingActionSchema,
+  meetingBodySchema,
   mentionCommentSchema,
+  milestoneBodySchema,
   portfolioBodySchema,
+  raciBodySchema,
+  raidBodySchema,
   recurrenceBodySchema,
+  scoreBodySchema,
   releaseBodySchema,
   releaseTasksSchema,
   savedViewSchema,
   scheduleBodySchema,
+  stakeholderBodySchema,
+  statusUpdateSchema,
   stickyTasksSchema,
   templateBodySchema,
+  workRulesSchema,
+  watchlistBodySchema,
+  crossDepBodySchema,
+  slaBodySchema,
+  freezeBodySchema,
+  escalationBodySchema,
+  escalationPatchSchema,
+  cutoverBodySchema,
+  cutoverStepBodySchema,
+  cutoverStepPatchSchema,
+  companyLinkBodySchema,
+  resourceRequestBodySchema,
+  resourceDecideSchema,
+  qualityBodySchema,
+  qualityPatchSchema,
 } from '../dtos/work-capability.schema.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
+import { listQuery } from '../services/work-page.js';
 import { parseUuidParam } from '../http/request-params.js';
 import { zodDetails } from '../http/zod-details.js';
 import type { WorkCapabilityService } from '../services/work-capability.service.js';
 import type { WorkPlanningService } from '../services/work-planning.service.js';
+import type { WorkPmoControlService } from '../services/work-pmo-control.service.js';
+import type { WorkPmoDeliveryService } from '../services/work-pmo-delivery.service.js';
+import type { WorkPmoOperateService } from '../services/work-pmo-operate.service.js';
+import type { WorkPmoService } from '../services/work-pmo.service.js';
 import { BaseController } from './base.controller.js';
 
 export class WorkCapabilityController extends BaseController {
   constructor(
     private readonly work: WorkCapabilityService,
     private readonly planning: WorkPlanningService,
+    private readonly pmo: WorkPmoService,
+    private readonly control: WorkPmoControlService,
+    private readonly operate: WorkPmoOperateService,
+    private readonly delivery: WorkPmoDeliveryService,
   ) {
     super();
   }
@@ -179,7 +224,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listTemplates = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.work.listTemplates(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.work.listTemplates(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   createTemplate = async (req: Request, res: Response): Promise<void> => {
@@ -195,7 +240,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listRecurrences = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.work.listRecurrences(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.work.listRecurrences(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   createRecurrence = async (req: Request, res: Response): Promise<void> => {
@@ -207,7 +252,7 @@ export class WorkCapabilityController extends BaseController {
 
   listReleases = async (req: Request, res: Response): Promise<void> => {
     const projectId = typeof req.query.projectId === 'string' && req.query.projectId ? req.query.projectId : undefined;
-    this.ok(res, await this.work.listReleases(actorOf(req), workspaceOf(req), projectId));
+    this.ok(res, await this.work.listReleases(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
   };
 
   createRelease = async (req: Request, res: Response): Promise<void> => {
@@ -252,7 +297,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   workload = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.work.workload(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.work.workload(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   listSavedViews = async (req: Request, res: Response): Promise<void> => {
@@ -275,7 +320,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listIntakeInbox = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.work.listIntakeInbox(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.work.listIntakeInbox(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   triageIntake = async (req: Request, res: Response): Promise<void> => {
@@ -292,7 +337,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listGoals = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.planning.listGoals(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.planning.listGoals(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   createGoal = async (req: Request, res: Response): Promise<void> => {
@@ -312,7 +357,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listPortfolios = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.planning.listPortfolios(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.planning.listPortfolios(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   createPortfolio = async (req: Request, res: Response): Promise<void> => {
@@ -373,7 +418,7 @@ export class WorkCapabilityController extends BaseController {
   };
 
   listIntakeForms = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.work.listIntakeForms(actorOf(req), workspaceOf(req)));
+    this.ok(res, await this.work.listIntakeForms(actorOf(req), workspaceOf(req), listQuery(req.query)));
   };
 
   createIntakeForm = async (req: Request, res: Response): Promise<void> => {
@@ -421,6 +466,580 @@ export class WorkCapabilityController extends BaseController {
         workspaceOf(req),
         parseUuidParam(req.params.projectId, 'projectId'),
         body.rows,
+      ),
+    );
+  };
+
+  listRaid = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.pmo.listRaid(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createRaid = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.pmo.createRaid(actorOf(req), workspaceOf(req), parse(raidBodySchema, req.body)));
+  };
+
+  updateRaid = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.pmo.updateRaid(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.raidId, 'raidId'),
+        parse(raidBodySchema.partial(), req.body),
+      ),
+    );
+  };
+
+  deleteRaid = async (req: Request, res: Response): Promise<void> => {
+    await this.pmo.deleteRaid(actorOf(req), workspaceOf(req), parseUuidParam(req.params.raidId, 'raidId'));
+    this.noContent(res);
+  };
+
+  listUpdates = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.pmo.listUpdates(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createUpdate = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.pmo.createUpdate(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(statusUpdateSchema, req.body),
+      ),
+    );
+  };
+
+  getRules = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.getRules(actorOf(req), workspaceOf(req)));
+  };
+
+  updateRules = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.updateRules(actorOf(req), workspaceOf(req), parse(workRulesSchema, req.body)));
+  };
+
+  listAlerts = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.listAlerts(actorOf(req), workspaceOf(req)));
+  };
+
+  commandCenter = async (req: Request, res: Response): Promise<void> => {
+    const actor = actorOf(req);
+    const workspaceId = workspaceOf(req);
+    const [base, extra] = await Promise.all([
+      this.pmo.commandCenter(actor, workspaceId),
+      this.control.commandExtras(actor, workspaceId),
+    ]);
+    this.ok(res, { ...base, ...extra });
+  };
+
+  promiseCheck = async (req: Request, res: Response): Promise<void> => {
+    const ids = taskIds(req);
+    const dueOn = typeof req.query.dueOn === 'string' ? req.query.dueOn : undefined;
+    this.ok(res, await this.pmo.promiseCheck(actorOf(req), ids.workspaceId, ids.projectId, ids.taskId, dueOn));
+  };
+
+  listGuests = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.pmo.listGuests(actorOf(req), workspaceOf(req), parseUuidParam(req.params.projectId, 'projectId'), listQuery(req.query)),
+    );
+  };
+
+  inviteGuest = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.pmo.inviteGuest(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(guestInviteSchema, req.body),
+      ),
+    );
+  };
+
+  revokeGuest = async (req: Request, res: Response): Promise<void> => {
+    await this.pmo.revokeGuest(
+      actorOf(req),
+      workspaceOf(req),
+      parseUuidParam(req.params.projectId, 'projectId'),
+      parseUuidParam(req.params.inviteId, 'inviteId'),
+    );
+    this.noContent(res);
+  };
+
+  staffing = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.staffingForDeal(actorOf(req), workspaceOf(req)));
+  };
+
+  publicGuest = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.publicGuest(String(req.params.token ?? '')));
+  };
+
+  acceptGuest = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.pmo.acceptGuest(String(req.params.token ?? ''), parse(guestAcceptSchema, req.body)));
+  };
+
+  listSchedule = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listSchedule(actorOf(req), workspaceOf(req), projectId));
+  };
+
+  captureBaseline = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.control.captureBaseline(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(baselineBodySchema, req.body).name,
+      ),
+    );
+  };
+
+  setMilestone = async (req: Request, res: Response): Promise<void> => {
+    const ids = taskIds(req);
+    this.ok(
+      res,
+      await this.control.setMilestone(
+        actorOf(req),
+        ids.workspaceId,
+        ids.projectId,
+        ids.taskId,
+        parse(milestoneBodySchema, req.body).milestone,
+      ),
+    );
+  };
+
+  convertRaid = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.control.convertRaid(actorOf(req), workspaceOf(req), parseUuidParam(req.params.raidId, 'raidId')),
+    );
+  };
+
+  listChanges = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listChanges(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createChange = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.control.createChange(actorOf(req), workspaceOf(req), parse(changeBodySchema, req.body)));
+  };
+
+  decideChange = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.control.decideChange(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.changeId, 'changeId'),
+        parse(changeDecideSchema, req.body),
+      ),
+    );
+  };
+
+  applyChange = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.control.applyChange(actorOf(req), workspaceOf(req), parseUuidParam(req.params.changeId, 'changeId')),
+    );
+  };
+
+  getCharter = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.control.getCharter(actorOf(req), workspaceOf(req), parseUuidParam(req.params.projectId, 'projectId')),
+    );
+  };
+
+  saveCharter = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.control.saveCharter(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(charterBodySchema, req.body),
+      ),
+    );
+  };
+
+  listRaci = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listRaci(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  upsertRaci = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.control.upsertRaci(actorOf(req), workspaceOf(req), parse(raciBodySchema, req.body)));
+  };
+
+  deleteRaci = async (req: Request, res: Response): Promise<void> => {
+    await this.control.deleteRaci(actorOf(req), workspaceOf(req), parseUuidParam(req.params.raciId, 'raciId'));
+    this.noContent(res);
+  };
+
+  listStakeholders = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listStakeholders(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createStakeholder = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.control.createStakeholder(actorOf(req), workspaceOf(req), parse(stakeholderBodySchema, req.body)),
+    );
+  };
+
+  deleteStakeholder = async (req: Request, res: Response): Promise<void> => {
+    await this.control.deleteStakeholder(
+      actorOf(req),
+      workspaceOf(req),
+      parseUuidParam(req.params.stakeholderId, 'stakeholderId'),
+    );
+    this.noContent(res);
+  };
+
+  listMeetings = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listMeetings(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createMeeting = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.control.createMeeting(actorOf(req), workspaceOf(req), parse(meetingBodySchema, req.body)));
+  };
+
+  addMeetingAction = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.control.addMeetingAction(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.meetingId, 'meetingId'),
+        parse(meetingActionSchema, req.body),
+      ),
+    );
+  };
+
+  convertMeetingAction = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.control.convertMeetingAction(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.meetingId, 'meetingId'),
+        parseUuidParam(req.params.actionId, 'actionId'),
+      ),
+    );
+  };
+
+  listLessons = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listLessons(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createLesson = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.control.createLesson(actorOf(req), workspaceOf(req), parse(lessonBodySchema, req.body)));
+  };
+
+  listGates = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.control.listGates(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createGate = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.control.createGate(actorOf(req), workspaceOf(req), parse(gateBodySchema, req.body)));
+  };
+
+  decideGate = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.control.decideGate(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.gateId, 'gateId'),
+        parse(gateDecideSchema, req.body),
+      ),
+    );
+  };
+
+  myWork = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.myWork(actorOf(req), workspaceOf(req)));
+  };
+
+  approvals = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.approvals(actorOf(req), workspaceOf(req), listQuery(req.query)));
+  };
+
+  riskMatrix = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.operate.riskMatrix(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  listBenefits = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.operate.listBenefits(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createBenefit = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.operate.createBenefit(actorOf(req), workspaceOf(req), parse(benefitBodySchema, req.body)));
+  };
+
+  updateBenefit = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.operate.updateBenefit(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.benefitId, 'benefitId'),
+        parse(benefitPatchSchema, req.body),
+      ),
+    );
+  };
+
+  deleteBenefit = async (req: Request, res: Response): Promise<void> => {
+    await this.operate.deleteBenefit(actorOf(req), workspaceOf(req), parseUuidParam(req.params.benefitId, 'benefitId'));
+    this.noContent(res);
+  };
+
+  getCloseout = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.operate.getCloseout(actorOf(req), workspaceOf(req), parseUuidParam(req.params.projectId, 'projectId')),
+    );
+  };
+
+  saveCloseout = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.operate.saveCloseout(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(closeoutBodySchema, req.body),
+      ),
+    );
+  };
+
+  toggleWatchlist = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.toggleWatch(actorOf(req), workspaceOf(req), parse(watchlistBodySchema, req.body)));
+  };
+
+  listScores = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.operate.listScores(actorOf(req), workspaceOf(req), projectId));
+  };
+
+  saveScore = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.saveScore(actorOf(req), workspaceOf(req), parse(scoreBodySchema, req.body)));
+  };
+
+  listDeps = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.listDeps(actorOf(req), workspaceOf(req)));
+  };
+
+  createDep = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.operate.createDep(actorOf(req), workspaceOf(req), parse(crossDepBodySchema, req.body)));
+  };
+
+  clearDep = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.clearDep(actorOf(req), workspaceOf(req), parseUuidParam(req.params.depId, 'depId')));
+  };
+
+  listHolidays = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.listHolidays(actorOf(req), workspaceOf(req)));
+  };
+
+  createHoliday = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.operate.createHoliday(actorOf(req), workspaceOf(req), parse(holidayBodySchema, req.body)));
+  };
+
+  deleteHoliday = async (req: Request, res: Response): Promise<void> => {
+    await this.operate.deleteHoliday(actorOf(req), workspaceOf(req), parseUuidParam(req.params.holidayId, 'holidayId'));
+    this.noContent(res);
+  };
+
+  digest = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.operate.digest(actorOf(req), workspaceOf(req)));
+  };
+
+  people = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.delivery.people(actorOf(req), workspaceOf(req)));
+  };
+
+  lookahead = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    const days = typeof req.query.days === 'string' ? Number(req.query.days) : 21;
+    this.ok(res, await this.delivery.lookahead(actorOf(req), workspaceOf(req), projectId, Number.isFinite(days) ? days : 21, listQuery(req.query)));
+  };
+
+  flow = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.flow(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  aging = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.aging(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  getSla = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.delivery.getSla(actorOf(req), workspaceOf(req)));
+  };
+
+  saveSla = async (req: Request, res: Response): Promise<void> => {
+    this.ok(res, await this.delivery.saveSla(actorOf(req), workspaceOf(req), parse(slaBodySchema, req.body)));
+  };
+
+  listFreezes = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.listFreezes(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createFreeze = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.delivery.createFreeze(actorOf(req), workspaceOf(req), parse(freezeBodySchema, req.body)));
+  };
+
+  deleteFreeze = async (req: Request, res: Response): Promise<void> => {
+    await this.delivery.deleteFreeze(actorOf(req), workspaceOf(req), parseUuidParam(req.params.freezeId, 'freezeId'));
+    this.noContent(res);
+  };
+
+  listEscalations = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.listEscalations(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createEscalation = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.delivery.createEscalation(actorOf(req), workspaceOf(req), parse(escalationBodySchema, req.body)),
+    );
+  };
+
+  updateEscalation = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.updateEscalation(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.escalationId, 'escalationId'),
+        parse(escalationPatchSchema, req.body),
+      ),
+    );
+  };
+
+  getCutover = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.getCutover(actorOf(req), workspaceOf(req), parseUuidParam(req.params.projectId, 'projectId'), listQuery(req.query)),
+    );
+  };
+
+  saveCutover = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.saveCutover(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(cutoverBodySchema, req.body),
+      ),
+    );
+  };
+
+  addCutoverStep = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.delivery.addCutoverStep(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.projectId, 'projectId'),
+        parse(cutoverStepBodySchema, req.body),
+      ),
+    );
+  };
+
+  updateCutoverStep = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.updateCutoverStep(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.stepId, 'stepId'),
+        parse(cutoverStepPatchSchema, req.body),
+      ),
+    );
+  };
+
+  listCompanyLinks = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.listCompanyLinks(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  companyCatalog = async (req: Request, res: Response): Promise<void> => {
+    const kind = typeof req.query.kind === 'string' ? req.query.kind : '';
+    if (kind !== 'deal' && kind !== 'invoice' && kind !== 'ticket' && kind !== 'leave') {
+      throw new ValidationError({ kind: 'Choose deal, invoice, ticket, or leave' });
+    }
+    this.ok(res, await this.delivery.companyCatalog(actorOf(req), workspaceOf(req), kind));
+  };
+
+  createCompanyLink = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.delivery.createCompanyLink(actorOf(req), workspaceOf(req), parse(companyLinkBodySchema, req.body)),
+    );
+  };
+
+  deleteCompanyLink = async (req: Request, res: Response): Promise<void> => {
+    await this.delivery.deleteCompanyLink(actorOf(req), workspaceOf(req), parseUuidParam(req.params.linkId, 'linkId'));
+    this.noContent(res);
+  };
+
+  listResourceRequests = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.listResourceRequests(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createResourceRequest = async (req: Request, res: Response): Promise<void> => {
+    this.created(
+      res,
+      await this.delivery.createResourceRequest(actorOf(req), workspaceOf(req), parse(resourceRequestBodySchema, req.body)),
+    );
+  };
+
+  decideResourceRequest = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.decideResourceRequest(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.requestId, 'requestId'),
+        parse(resourceDecideSchema, req.body).status,
+      ),
+    );
+  };
+
+  listQuality = async (req: Request, res: Response): Promise<void> => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    this.ok(res, await this.delivery.listQuality(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
+  };
+
+  createQuality = async (req: Request, res: Response): Promise<void> => {
+    this.created(res, await this.delivery.createQuality(actorOf(req), workspaceOf(req), parse(qualityBodySchema, req.body)));
+  };
+
+  updateQuality = async (req: Request, res: Response): Promise<void> => {
+    this.ok(
+      res,
+      await this.delivery.updateQuality(
+        actorOf(req),
+        workspaceOf(req),
+        parseUuidParam(req.params.itemId, 'itemId'),
+        parse(qualityPatchSchema, req.body),
       ),
     );
   };

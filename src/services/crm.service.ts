@@ -39,6 +39,7 @@ import type {
 } from '../dtos/crm.schema.js';
 import { ConflictError } from '../errors/conflict-error.js';
 import { NotFoundError } from '../errors/not-found-error.js';
+import { ValidationError } from '../errors/validation-error.js';
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
@@ -1008,7 +1009,16 @@ export class CrmService {
         slug: body.slug,
         publicToken,
         defaultSource: body.defaultSource,
+        fields: body.fields ?? [],
       });
+    });
+    return this.listLeadForms(actor, workspaceId);
+  }
+
+  async updateLeadForm(actor: Actor, workspaceId: string, formId: string, body: { fields: CreateLeadFormBody['fields'] }) {
+    await this.sql.run(async (tx) => {
+      await this.requireMember(tx, actor, workspaceId);
+      await this.leadForms.updateFields(tx, workspaceId, formId, body.fields ?? []);
     });
     return this.listLeadForms(actor, workspaceId);
   }
@@ -1165,7 +1175,7 @@ export class CrmService {
     return this.sql.read(async (tx) => {
       const form = await this.leadForms.findBySlug(tx, workspaceId, slug);
       if (form === null) throw new NotFoundError('Lead form', slug);
-      return { name: form.name, slug: form.slug, defaultSource: form.defaultSource, publicToken: form.publicToken };
+      return { name: form.name, slug: form.slug, defaultSource: form.defaultSource, publicToken: form.publicToken, fields: form.fields ?? [] };
     });
   }
 
@@ -1174,6 +1184,16 @@ export class CrmService {
     await this.sql.run(async (tx) => {
       const form = await this.leadForms.findByToken(tx, workspaceId, formToken);
       if (form === null) throw new NotFoundError('Lead form', formToken);
+      const extras = body.extras ?? {};
+      for (const field of form.fields ?? []) {
+        if (field.required && !(extras[field.key] ?? '').trim()) {
+          throw new ValidationError({ extras: `${field.label} is required` });
+        }
+      }
+      const extraNotes = (form.fields ?? [])
+        .map((field) => extras[field.key] ? `${field.label}: ${extras[field.key]}` : null)
+        .filter((line): line is string => Boolean(line));
+      const notes = [body.notes ?? null, extraNotes.length ? extraNotes.join('\n') : null].filter(Boolean).join('\n\n') || null;
       const source = form.defaultSource ?? 'Website form';
       const ownerUserId = await this.assignmentRules.pickOwner(tx, workspaceId, { source });
       await this.leads.insert(tx, {
@@ -1185,7 +1205,7 @@ export class CrmService {
         phone: body.phone ?? null,
         companyName: body.companyName ?? null,
         source,
-        notes: body.notes ?? null,
+        notes,
         status: 'new',
         score: 0,
         ownerUserId,

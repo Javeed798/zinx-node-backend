@@ -503,7 +503,8 @@ export class PayHrService {
         [line.employeeId, line.runId],
       );
       const { earnings, deductions } = splitComponents(line.components);
-      return { ...line, employee: person, earnings, deductionLines: deductions, loanDeductions };
+      const deductionLines = loanDeductions.length ? deductions.filter((row) => !/^loan$/i.test(row.label)) : deductions;
+      return { ...line, employee: person, earnings, deductionLines, loanDeductions };
     });
   }
 
@@ -564,7 +565,7 @@ export class PayHrService {
 function splitComponents(components: Record<string, unknown>) {
   const earnings: { label: string; amount: number }[] = [];
   const deductions: { label: string; amount: number }[] = [];
-  const DEDUCTION = /(tax|deduct|pf|provident|insurance|loan|advance|esi|social|withhold|pension)/i;
+  const DEDUCTION = /(tax|deduct|pf|provident|insurance|loan|advance|esi|social|withhold|pension|benefit|fica|tds|paye|national)/i;
   for (const [key, value] of Object.entries(components ?? {})) {
     const amount = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
     if (!Number.isFinite(amount)) continue;

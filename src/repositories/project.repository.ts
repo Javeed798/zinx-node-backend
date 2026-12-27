@@ -210,7 +210,7 @@ export class ProjectRepository {
   ): Promise<{ memberRole: string | null; sameOrganization: boolean }> {
     const rows = await sql.query<{ memberRole: string | null; sameOrganization: boolean }>(
       `SELECT m.role AS "memberRole",
-              (u.organization_id IS NOT NULL AND u.organization_id = w.organization_id) AS "sameOrganization"
+              ((u.organization_id IS NOT NULL AND u.organization_id = w.organization_id) OR m.user_id IS NOT NULL) AS "sameOrganization"
          FROM core_workspaces w
          JOIN core_users u ON u.id = $2 AND u.deleted_at IS NULL
          LEFT JOIN core_members m
@@ -909,8 +909,7 @@ export class ProjectRepository {
                 WHERE tp.project_id = p.id AND tm.user_id = $2
               )
             )
-          ORDER BY p.name
-          LIMIT 100`,
+          ORDER BY p.name`,
         [workspaceId, userId, seeAll, projectId],
       );
     }
@@ -973,8 +972,7 @@ export class ProjectRepository {
               WHERE tp.project_id = p.id AND tm.user_id = $2
             )
           )
-        ORDER BY t.position, t.created_at
-        LIMIT 100`,
+        ORDER BY t.position, t.created_at`,
       [workspaceId, userId, seeAll, scope, projectId, taskId],
     );
   }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ConflictError } from '../../errors/conflict-error.js';
 import { NotFoundError } from '../../errors/not-found-error.js';
 import { ValidationError } from '../../errors/validation-error.js';
+import { applyInvoiceTax } from '../../finance/invoice-tax.js';
 import { createRevenueSchedule, daysInclusive } from '../../finance/revenue.js';
 import type { SqlExecutor } from '../../platform/sql/sql-session.js';
 import type { UnitOfWork } from '../../platform/sql/unit-of-work.js';
@@ -967,8 +968,9 @@ export class SubscriptionsService {
         startDate: periodStart, endDate: periodEnd, documentDate: issuedOn, userId: scope.actor.userId,
       });
     }
-    await slsAudit(tx, scope, 'sls_invoice', invoiceId, 'issued', { subscriptionId: sub.id, total, periodStart, periodEnd, kind }, number);
-    return { id: invoiceId, number, total };
+    const taxed = await applyInvoiceTax(tx, scope.workspaceId, invoiceId, { reprice: true, issue: true, currency: sub.currency });
+    await slsAudit(tx, scope, 'sls_invoice', invoiceId, 'issued', { subscriptionId: sub.id, total: taxed.amount, periodStart, periodEnd, kind }, number);
+    return { id: invoiceId, number, total: taxed.amount };
   }
 
   private asOf(value: string | undefined) {

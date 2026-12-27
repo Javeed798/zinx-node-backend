@@ -107,7 +107,59 @@ import { WorkCapabilities1740000025400 } from './migrations/1740000025400-work-c
 import { WorkPlanning1740000025500 } from './migrations/1740000025500-work-planning.js';
 import { SalesDesk1740000025600 } from './migrations/1740000025600-sales-desk.js';
 import { WorkFlow1740000025600 } from './migrations/1740000025600-work-flow.js';
+import { FinanceControl1740000025700 } from './migrations/1740000025700-finance-control.js';
 import { AutomationOps1740000025700 } from './migrations/1740000025700-automation-ops.js';
+import { WorkPmo1740000025800 } from './migrations/1740000025800-work-pmo.js';
+import { WorkPmoControl1740000025900 } from './migrations/1740000025900-work-pmo-control.js';
+import { SalesCommercial1740000026200 } from './migrations/1740000026200-sales-commercial.js';
+import { FinanceAdvanced1740000026300 } from './migrations/1740000026300-finance-advanced.js';
+import { WorkPmoOperate1740000026000 } from './migrations/1740000026000-work-pmo-operate.js';
+import { WorkPmoDelivery1740000026400 } from './migrations/1740000026400-work-pmo-delivery.js';
+import { EmailCampaignsJourneys1740000026500 } from './migrations/1740000026500-email-campaigns-journeys.js';
+import { ServiceChannels1740000026600 } from './migrations/1740000026600-service-channels.js';
+import { CrmAssistant1740000026700 } from './migrations/1740000026700-crm-assistant.js';
+import { PosStoreDesk1740000026800 } from './migrations/1740000026800-pos-store-desk.js';
+import { CommerceUnify1740000026900 } from './migrations/1740000026900-commerce-unify.js';
+import { StatutoryPayroll1740000027000 } from './migrations/1740000027000-statutory-payroll.js';
+import { TaxEngine1740000027100 } from './migrations/1740000027100-tax-engine.js';
+import { CustomerAccountPortal1740000027200 } from './migrations/1740000027200-customer-account-portal.js';
+import { FieldServiceRebuild1740000027300 } from './migrations/1740000027300-field-service-rebuild.js';
+import { BankFeedsOcr1740000027400 } from './migrations/1740000027400-bank-feeds-ocr.js';
+import { GrowthModules1740000027500 } from './migrations/1740000027500-growth-modules.js';
+import { SuiteChannels1740000027600 } from './migrations/1740000027600-suite-channels.js';
+import { SuitePlatform1740000027700 } from './migrations/1740000027700-suite-platform.js';
+import { SuiteGrowth1740000027800 } from './migrations/1740000027800-suite-growth.js';
+import { SuiteOffice1740000027900 } from './migrations/1740000027900-suite-office.js';
+import { OfficeShare1740000028000 } from './migrations/1740000028000-office-share.js';
+import { SuiteReach1740000028100 } from './migrations/1740000028100-suite-reach.js';
+import { SuiteStudio1740000028200 } from './migrations/1740000028200-suite-studio.js';
+import { SuiteRetain1740000028300 } from './migrations/1740000028300-suite-retain.js';
+import { SuiteOperate1740000028400 } from './migrations/1740000028400-suite-operate.js';
+import { SuiteSettle1740000028500 } from './migrations/1740000028500-suite-settle.js';
+import { SuiteAdvance1740000028600 } from './migrations/1740000028600-suite-advance.js';
+import { SuiteUnify1740000028700 } from './migrations/1740000028700-suite-unify.js';
+import { SuiteExtend1740000028800 } from './migrations/1740000028800-suite-extend.js';
+import { SuiteScale1740000028900 } from './migrations/1740000028900-suite-scale.js';
+import { SuitePulse1740000029000 } from './migrations/1740000029000-suite-pulse.js';
+import { SuiteRelay1740000029100 } from './migrations/1740000029100-suite-relay.js';
+import { SuiteHarbor1740000029200 } from './migrations/1740000029200-suite-harbor.js';
+import { SuiteBeacon1740000029300 } from './migrations/1740000029300-suite-beacon.js';
+import { SuiteRidge1740000029400 } from './migrations/1740000029400-suite-ridge.js';
+import { SuiteVale1740000029500 } from './migrations/1740000029500-suite-vale.js';
+import { SuiteMoor1740000029600 } from './migrations/1740000029600-suite-moor.js';
+import { SuiteCove1740000029700 } from './migrations/1740000029700-suite-cove.js';
+import { SuiteDune1740000029800 } from './migrations/1740000029800-suite-dune.js';
+import { SuiteCrest1740000029900 } from './migrations/1740000029900-suite-crest.js';
+import { SuiteFjord1740000030000 } from './migrations/1740000030000-suite-fjord.js';
+import { SuiteGlacier1740000030100 } from './migrations/1740000030100-suite-glacier.js';
+import { SuiteMarsh1740000030200 } from './migrations/1740000030200-suite-marsh.js';
+import { SuiteDelta1740000030300 } from './migrations/1740000030300-suite-delta.js';
+import { SuiteMesa1740000030400 } from './migrations/1740000030400-suite-mesa.js';
+import { SuiteCanyon1740000030500 } from './migrations/1740000030500-suite-canyon.js';
+import { SuiteBluff1740000030600 } from './migrations/1740000030600-suite-bluff.js';
+import { SuiteCliff1740000030700 } from './migrations/1740000030700-suite-cliff.js';
+import { SuiteShoal1740000030800 } from './migrations/1740000030800-suite-shoal.js';
+import { AutomationScale1740000026100 } from './migrations/1740000026100-automation-scale.js';
 import { RecruitingCalendarSync1740000019700 } from './migrations/1740000019700-recruiting-calendar-sync.js';
 import { RecruitingMessaging1740000019910 } from './migrations/1740000019910-recruiting-messaging.js';
 import { RecruitingRoomFiles1740000019920 } from './migrations/1740000019920-recruiting-room-files.js';
@@ -250,7 +302,59 @@ export function createDataSource(url: string): DataSource {
       WorkPlanning1740000025500,
       SalesDesk1740000025600,
       WorkFlow1740000025600,
+      FinanceControl1740000025700,
       AutomationOps1740000025700,
+      WorkPmo1740000025800,
+      WorkPmoControl1740000025900,
+      WorkPmoOperate1740000026000,
+      AutomationScale1740000026100,
+      SalesCommercial1740000026200,
+      FinanceAdvanced1740000026300,
+      WorkPmoDelivery1740000026400,
+      EmailCampaignsJourneys1740000026500,
+      ServiceChannels1740000026600,
+      CrmAssistant1740000026700,
+      PosStoreDesk1740000026800,
+      CommerceUnify1740000026900,
+      StatutoryPayroll1740000027000,
+      TaxEngine1740000027100,
+      CustomerAccountPortal1740000027200,
+      FieldServiceRebuild1740000027300,
+      BankFeedsOcr1740000027400,
+      GrowthModules1740000027500,
+      SuiteChannels1740000027600,
+      SuitePlatform1740000027700,
+      SuiteGrowth1740000027800,
+      SuiteOffice1740000027900,
+      OfficeShare1740000028000,
+      SuiteReach1740000028100,
+      SuiteStudio1740000028200,
+      SuiteRetain1740000028300,
+      SuiteOperate1740000028400,
+      SuiteSettle1740000028500,
+      SuiteAdvance1740000028600,
+      SuiteUnify1740000028700,
+      SuiteExtend1740000028800,
+      SuiteScale1740000028900,
+      SuitePulse1740000029000,
+      SuiteRelay1740000029100,
+      SuiteHarbor1740000029200,
+      SuiteBeacon1740000029300,
+      SuiteRidge1740000029400,
+      SuiteVale1740000029500,
+      SuiteMoor1740000029600,
+      SuiteCove1740000029700,
+      SuiteDune1740000029800,
+      SuiteCrest1740000029900,
+      SuiteFjord1740000030000,
+      SuiteGlacier1740000030100,
+      SuiteMarsh1740000030200,
+      SuiteDelta1740000030300,
+      SuiteMesa1740000030400,
+      SuiteCanyon1740000030500,
+      SuiteBluff1740000030600,
+      SuiteCliff1740000030700,
+      SuiteShoal1740000030800,
       // PEOPLE-MIGRATIONS (append new People migrations above this line, in timestamp order)
     ],
     migrationsTableName: 'typeorm_migrations',

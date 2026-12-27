@@ -21,6 +21,7 @@ import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import { AutomationOpsRepository } from '../repositories/automation-ops.repository.js';
 import { AutomationWorkflowRepository } from '../repositories/automation.repository.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
+import { pageFields, queryText, requestedPage, type ListQuery } from '../http/list-page.js';
 import type { Actor } from '../types/actor.js';
 import type { AutomationService } from './automation.service.js';
 import { clientIp, headerValue } from './automation-redact.js';
@@ -61,24 +62,34 @@ export class AutomationOpsService {
     return this.repo.getSettings(workspaceId);
   }
 
+  async settingsInternal(workspaceId: string) {
+    return this.repo.getSettings(workspaceId);
+  }
+
   async saveSettings(actor: Actor, workspaceId: string, body: OpsSettingsBody) {
     await this.guard(actor, workspaceId);
     return this.repo.saveSettings(workspaceId, body, actor.userId);
   }
 
-  async listEnvironments(actor: Actor, workspaceId: string) {
+  async listEnvironments(actor: Actor, workspaceId: string, query: { page?: number; pageSize?: number } = {}) {
     await this.guard(actor, workspaceId);
     await this.ensureEnvironments(workspaceId);
     const environments = await this.repo.listEnvironments(workspaceId);
-    const deployments = await this.repo.listDeployments(workspaceId);
+    const live = await this.repo.listLiveDeployments(workspaceId);
+    const paged = query.page
+      ? await this.repo.pageDeployments(workspaceId, query.page, query.pageSize ?? 25)
+      : { items: await this.repo.listDeployments(workspaceId), total: 0 };
+    const deployments = paged.items;
+    const total = query.page ? paged.total : deployments.length;
+    const pageSize = query.page ? (query.pageSize ?? 25) : Math.max(total, 1);
     return {
       items: environments.map((env) => ({
         id: env.id,
         slug: env.slug,
         name: env.name,
         isProduction: env.isProduction,
-        live: deployments
-          .filter((d) => d.environmentId === env.id && d.rolledBackAt === null)
+        live: live
+          .filter((d) => d.environmentId === env.id)
           .reduce<Record<string, { deploymentId: string; deployedAt: string; comment: string | null }>>((acc, d) => {
             if (!acc[d.workflowId]) {
               acc[d.workflowId] = { deploymentId: d.id, deployedAt: d.deployedAt.toISOString(), comment: d.comment };
@@ -94,6 +105,10 @@ export class AutomationOpsService {
         deployedAt: d.deployedAt.toISOString(),
         rolledBackAt: d.rolledBackAt?.toISOString() ?? null,
       })),
+      total,
+      page: query.page ?? 1,
+      pageSize,
+      totalPages: total === 0 ? 1 : Math.ceil(total / pageSize),
     };
   }
 
@@ -317,10 +332,14 @@ export class AutomationOpsService {
     return (await this.repo.getSettings(workspaceId)).redactKeys;
   }
 
-  async deadLetters(actor: Actor, workspaceId: string) {
+  async deadLetters(
+    actor: Actor,
+    workspaceId: string,
+    query: { page?: number; pageSize?: number; status?: string; q?: string } = {},
+  ) {
     await this.guard(actor, workspaceId);
-    const items = await this.sql.read((tx) => this.repo.deadLetterBoard(tx, workspaceId));
-    return { items, open: items.filter((i) => i.status === 'open').length };
+    const board = await this.sql.read((tx) => this.repo.deadLetterBoard(tx, workspaceId, query));
+    return board;
   }
 
   async dismissDeadLetter(actor: Actor, workspaceId: string, id: string) {
@@ -402,9 +421,15 @@ export class AutomationOpsService {
     await this.repo.deletePolicy(workspaceId, id);
   }
 
-  async listSnippets(actor: Actor, workspaceId: string) {
+  async listSnippets(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.guard(actor, workspaceId);
-    const items = await this.repo.listSnippets(workspaceId);
+    const page = requestedPage(query);
+    const q = queryText(query.q ?? query.search);
+    const summary = await this.repo.snippetSummary(workspaceId, q);
+    const items = await this.repo.listSnippets(workspaceId, {
+      q: q || undefined,
+      ...(page ? { skip: page.offset, take: page.pageSize } : {}),
+    });
     return {
       items: items.map((s) => ({
         id: s.id,
@@ -413,6 +438,8 @@ export class AutomationOpsService {
         graph: s.graph,
         updatedAt: s.updatedAt.toISOString(),
       })),
+      summary: { withSteps: summary.withSteps, empty: Math.max(summary.total - summary.withSteps, 0) },
+      ...pageFields(summary.total, page),
     };
   }
 
@@ -453,9 +480,11 @@ export class AutomationOpsService {
     await this.repo.saveSnippet({ ...existing, deletedAt: new Date() });
   }
 
-  async listConnectors(actor: Actor, workspaceId: string) {
+  async listConnectors(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.guard(actor, workspaceId);
-    const items = await this.repo.listConnectors(workspaceId);
+    const page = requestedPage(query);
+    const summary = await this.repo.connectorSummary(workspaceId);
+    const items = await this.repo.listConnectors(workspaceId, page ? { skip: page.offset, take: page.pageSize } : null);
     return {
       items: items.map((c) => ({
         id: c.id,
@@ -466,6 +495,8 @@ export class AutomationOpsService {
         operations: c.operations,
         updatedAt: c.updatedAt.toISOString(),
       })),
+      summary,
+      ...pageFields(summary.total, page),
     };
   }
 
@@ -617,9 +648,11 @@ export class AutomationOpsService {
     return { id };
   }
 
-  async listApiKeys(actor: Actor, workspaceId: string) {
+  async listApiKeys(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     await this.guard(actor, workspaceId);
-    const items = await this.repo.listApiKeys(workspaceId);
+    const page = requestedPage(query);
+    const summary = await this.repo.apiKeySummary(workspaceId);
+    const items = await this.repo.listApiKeys(workspaceId, page ? { skip: page.offset, take: page.pageSize } : null);
     return {
       items: items.map((k) => ({
         id: k.id,
@@ -629,6 +662,8 @@ export class AutomationOpsService {
         lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
         createdAt: k.createdAt.toISOString(),
       })),
+      summary,
+      ...pageFields(summary.total, page),
     };
   }
 

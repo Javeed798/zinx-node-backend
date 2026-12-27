@@ -46,13 +46,34 @@ export type ExecutionSearch = {
 const LIVE = `(expires_at IS NULL OR expires_at > now())`;
 
 export class AutomationVariableRepository {
-  async list(sql: SqlExecutor, workspaceId: string): Promise<VariableRow[]> {
+  async list(
+    sql: SqlExecutor,
+    workspaceId: string,
+    page?: { skip: number; take: number } | null,
+  ): Promise<VariableRow[]> {
+    if (!page) {
+      return sql.query<VariableRow>(
+        `SELECT id, key, value, is_secret AS "isSecret", description,
+                created_at AS "createdAt", updated_at AS "updatedAt"
+           FROM automation_variables WHERE workspace_id = $1 ORDER BY key ASC`,
+        [workspaceId],
+      );
+    }
     return sql.query<VariableRow>(
       `SELECT id, key, value, is_secret AS "isSecret", description,
               created_at AS "createdAt", updated_at AS "updatedAt"
-         FROM automation_variables WHERE workspace_id = $1 ORDER BY key ASC`,
+         FROM automation_variables WHERE workspace_id = $1 ORDER BY key ASC
+         LIMIT $2 OFFSET $3`,
+      [workspaceId, page.take, page.skip],
+    );
+  }
+
+  async count(sql: SqlExecutor, workspaceId: string): Promise<number> {
+    const rows = await sql.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM automation_variables WHERE workspace_id = $1`,
       [workspaceId],
     );
+    return rows[0]?.count ?? 0;
   }
 
   async find(sql: SqlExecutor, workspaceId: string, id: string): Promise<VariableRow | null> {
@@ -484,6 +505,33 @@ export class AutomationInsightsRepository {
           AND l->>'status' = 'error'
         GROUP BY e.workflow_id, w.name, l->>'nodeType', l->>'nodeId'
         ORDER BY failures DESC LIMIT 10`,
+      [workspaceId, days],
+    );
+  }
+
+  async slowestNodes(sql: SqlExecutor, workspaceId: string, days: number) {
+    return sql.query<{
+      workflowId: string;
+      workflowName: string;
+      nodeType: string;
+      nodeId: string;
+      runs: number;
+      avgMs: number | null;
+      p95Ms: number | null;
+    }>(
+      `SELECT e.workflow_id AS "workflowId", w.name AS "workflowName",
+              l->>'nodeType' AS "nodeType", l->>'nodeId' AS "nodeId",
+              count(*)::int AS runs,
+              avg((l->>'durationMs')::float)::float AS "avgMs",
+              percentile_cont(0.95) WITHIN GROUP (ORDER BY (l->>'durationMs')::float)::float AS "p95Ms"
+         FROM automation_executions e
+         JOIN automation_workflows w ON w.id = e.workflow_id
+         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(e.run_data->'logs', '[]'::jsonb)) AS l
+        WHERE e.workspace_id = $1 AND e.started_at >= now() - make_interval(days => $2::int)
+          AND (l->>'durationMs') ~ '^[0-9]+(\\.[0-9]+)?$'
+        GROUP BY e.workflow_id, w.name, l->>'nodeType', l->>'nodeId'
+        ORDER BY "p95Ms" DESC NULLS LAST
+        LIMIT 10`,
       [workspaceId, days],
     );
   }

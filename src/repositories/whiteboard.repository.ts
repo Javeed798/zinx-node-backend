@@ -115,11 +115,72 @@ export class WhiteboardRepository {
       params.push(userId);
       where += ` AND b.created_by_id <> $${params.length}`;
     }
-    const limit = scope === 'recent' ? 80 : scope === 'shared' ? 200 : 500;
     return tx.query<Row>(
-      `SELECT ${BOARD_LIST} ${BOARD_FROM} WHERE ${where} ORDER BY b.updated_at DESC LIMIT ${limit}`,
+      `SELECT ${BOARD_LIST} ${BOARD_FROM} WHERE ${where} ORDER BY b.updated_at DESC`,
       params,
     );
+  }
+
+  async listBoardsPage(
+    tx: SqlExecutor,
+    workspaceId: string,
+    scope: string,
+    userId: string,
+    projectId: string | null,
+    kind: string | null,
+    query: { page?: number; pageSize?: number; q?: string | null },
+  ): Promise<{ items: Row[]; total: number; page: number; pageSize: number; totalPages: number }> {
+    const params: unknown[] = [workspaceId];
+    let where = `b.workspace_id = $1`;
+    if (kind) {
+      params.push(kind);
+      where += ` AND b.kind = $${params.length}`;
+    }
+    if (projectId === 'none' || projectId === 'unassigned') {
+      where += ` AND b.project_id IS NULL`;
+    } else if (projectId) {
+      params.push(projectId);
+      where += ` AND b.project_id = $${params.length}`;
+    }
+    if (scope === 'shared') {
+      params.push(userId);
+      where += ` AND b.created_by_id <> $${params.length}`;
+    }
+    const q = query.q?.trim();
+    if (q) {
+      params.push(`%${q}%`);
+      where += ` AND (b.title ILIKE $${params.length} OR coalesce(b.description, '') ILIKE $${params.length} OR coalesce(p.name, '') ILIKE $${params.length})`;
+    }
+    const counted = await tx.query<{ n: number }>(`SELECT count(*)::int AS n ${BOARD_FROM} WHERE ${where}`, params);
+    const matched = counted[0]?.n ?? 0;
+    const recentWindow = scope === 'recent' && !q;
+    const total = recentWindow ? Math.min(matched, 80) : matched;
+    if (query.page === undefined) {
+      const limitSql = recentWindow ? ' LIMIT 80' : '';
+      const items = await tx.query<Row>(
+        `SELECT ${BOARD_LIST} ${BOARD_FROM} WHERE ${where} ORDER BY b.updated_at DESC${limitSql}`,
+        params,
+      );
+      return { items, total: items.length, page: 1, pageSize: Math.max(items.length, 1), totalPages: 1 };
+    }
+    const pageSize = query.pageSize && query.pageSize > 0 ? query.pageSize : 25;
+    const page = query.page > 0 ? query.page : 1;
+    const offset = (page - 1) * pageSize;
+    const limit = recentWindow ? Math.max(0, Math.min(pageSize, 80 - offset)) : pageSize;
+    const items =
+      limit === 0
+        ? []
+        : await tx.query<Row>(
+            `SELECT ${BOARD_LIST} ${BOARD_FROM} WHERE ${where} ORDER BY b.updated_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+            [...params, limit, offset],
+          );
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+      totalPages: total === 0 ? 1 : Math.ceil(total / pageSize),
+    };
   }
 
   async findBoard(tx: SqlExecutor, workspaceId: string, boardId: string): Promise<Row | null> {

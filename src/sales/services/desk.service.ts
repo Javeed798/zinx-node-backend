@@ -24,10 +24,11 @@ import {
 import type { OrmTx, OrmUnitOfWork } from '../../platform/sql/orm-unit-of-work.js';
 import { hashToken, randomToken } from '../../security/token-hash.js';
 import type { SupplyAccess, SupplyScope } from '../../supply/access.js';
-import { addDaysIso, money, nextNumber, todayIso } from '../../supply/common.js';
+import { addDaysIso, money, nextNumber, qty, todayIso } from '../../supply/common.js';
 import type { Actor } from '../../types/actor.js';
-import { AVAILABLE_SQL, ISO_DATE, SLS_PREFIXES, SLS_SLUGS as S, slsAudit } from '../common.js';
-import { applyPromotionCode, refreshOrderControls } from '../desk-controls.js';
+import { applyInvoiceTax } from '../../finance/invoice-tax.js';
+import { AVAILABLE_SQL, ISO_DATE, priceLine, SLS_PREFIXES, SLS_SLUGS as S, slsAudit, totals } from '../common.js';
+import { applyPromotionCode, refreshOrderControls, stampOrderPromise } from '../desk-controls.js';
 import type { OrdersService } from './orders.service.js';
 
 const date = z.string().regex(ISO_DATE);
@@ -37,6 +38,7 @@ export const settingsBody = z.object({
   approvalDiscountPct: z.coerce.number().min(0).max(100).optional(),
   marginFloorPct: z.coerce.number().min(0).max(100).optional(),
   portalEnabled: z.boolean().optional(),
+  minOrderAmount: z.coerce.number().min(0).max(1e12).optional(),
 });
 export const contractBody = z.object({
   companyId: z.string().uuid(),
@@ -93,8 +95,8 @@ export const shipOrderBody = z.object({
 });
 export const proofBody = z.object({ proofName: z.string().trim().min(1).max(180) });
 export const promiseQuery = z.object({
-  itemId: z.string().uuid(),
-  quantity: z.coerce.number().gt(0).max(1e9),
+  itemId: z.string().uuid().optional(),
+  quantity: z.coerce.number().gt(0).max(1e9).optional(),
   warehouseId: z.string().uuid().optional(),
 });
 export const territoryBody = z.object({
@@ -156,6 +158,7 @@ export class SalesDeskService {
         approvalDiscountPct: num(row.approvalDiscountPct),
         marginFloorPct: num(row.marginFloorPct),
         portalEnabled: row.portalEnabled,
+        minOrderAmount: num(row.minOrderAmount),
       };
     });
   }
@@ -167,6 +170,7 @@ export class SalesDeskService {
       if (body.approvalDiscountPct !== undefined) row.approvalDiscountPct = String(body.approvalDiscountPct);
       if (body.marginFloorPct !== undefined) row.marginFloorPct = String(body.marginFloorPct);
       if (body.portalEnabled !== undefined) row.portalEnabled = body.portalEnabled;
+      if (body.minOrderAmount !== undefined) row.minOrderAmount = String(body.minOrderAmount);
       row.updatedBy = actor.userId;
       row.updatedAt = new Date();
       await tx.em.save(row);
@@ -376,9 +380,36 @@ export class SalesDeskService {
 
   async promotions(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.promotions);
+      const scope = await this.scope(tx, actor, workspaceId, S.promotions);
       const rows = await tx.em.find(SlsPromotionRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { createdAt: 'DESC' } });
-      return { items: rows.map((row) => this.promotionView(row)) };
+      const usage = await tx.sql.query<{ code: string; orders: number; booked: number }>(
+        `SELECT promotion_code AS code, count(*)::int AS orders, coalesce(sum(total), 0)::float AS booked
+           FROM sls_orders
+          WHERE workspace_id = $1 AND promotion_code IS NOT NULL AND status <> 'cancelled'
+          GROUP BY promotion_code`,
+        [workspaceId],
+      );
+      const recent = await tx.sql.query<{
+        id: string; number: string; companyId: string; customerName: string; code: string; total: number; status: string;
+      }>(
+        `SELECT o.id, o.number, o.company_id AS "companyId", c.name AS "customerName", o.promotion_code AS code,
+                o.total::float AS total, o.status
+           FROM sls_orders o JOIN crm_companies c ON c.id = o.company_id
+          WHERE o.workspace_id = $1 AND o.promotion_code IS NOT NULL AND o.status <> 'cancelled'
+          ORDER BY o.created_at DESC
+          LIMIT 40`,
+        [workspaceId],
+      );
+      const byCode = new Map(usage.map((row) => [row.code, row]));
+      return {
+        currency: scope.settings.baseCurrency.toUpperCase(),
+        items: rows.map((row) => ({
+          ...this.promotionView(row),
+          orderCount: byCode.get(row.code)?.orders ?? 0,
+          booked: byCode.get(row.code)?.booked ?? 0,
+          orders: recent.filter((order) => order.code === row.code).slice(0, 6),
+        })),
+      };
     });
   }
 
@@ -415,8 +446,19 @@ export class SalesDeskService {
     return this.orm.read(async (tx) => {
       const scope = await this.scope(tx, actor, workspaceId, S.collections);
       const ranked = await this.rankedCollections(tx, workspaceId);
-      const cases = await tx.em.find(SlsCollectionCaseRecord, { where: { workspaceId }, order: { updatedAt: 'DESC' } });
-      return { currency: scope.settings.baseCurrency.toUpperCase(), queue: ranked, cases: cases.map((row) => this.caseView(row)) };
+      const cases = await tx.sql.query(
+        `SELECT s.id, s.invoice_id AS "invoiceId", s.company_id AS "companyId", s.stage, s.status,
+                s.promised_on::text AS "promisedOn", s.promised_amount::float AS "promisedAmount", s.next_action AS "nextAction",
+                s.updated_at AS "updatedAt", v.invoice_number AS "invoiceNumber", c.name AS "customerName",
+                (v.amount - v.amount_paid)::float AS outstanding
+           FROM sls_collection_cases s
+           JOIN crm_invoices v ON v.id = s.invoice_id
+           LEFT JOIN crm_companies c ON c.id = s.company_id
+          WHERE s.workspace_id = $1
+          ORDER BY s.updated_at DESC`,
+        [workspaceId],
+      );
+      return { currency: scope.settings.baseCurrency.toUpperCase(), queue: ranked, cases };
     });
   }
 
@@ -472,7 +514,7 @@ export class SalesDeskService {
 
   async approvals(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.approvals);
+      const scope = await this.scope(tx, actor, workspaceId, S.approvals);
       const items = await tx.sql.query(
         `SELECT o.id, o.number, c.name AS "customerName", o.total::float AS total, o.hold_status AS "holdStatus", o.hold_reason AS "holdReason",
                 o.approval_status AS "approvalStatus", o.approval_reasons AS "approvalReasons", o.promotion_code AS "promotionCode"
@@ -481,7 +523,7 @@ export class SalesDeskService {
           ORDER BY o.updated_at DESC`,
         [workspaceId],
       );
-      return { items };
+      return { currency: scope.settings.baseCurrency.toUpperCase(), items };
     });
   }
 
@@ -518,18 +560,19 @@ export class SalesDeskService {
 
   async shippingMethods(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.shipping);
+      const scope = await this.scope(tx, actor, workspaceId, S.shipping);
       const rows = await tx.em.find(SlsShippingMethodRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { name: 'ASC' } });
       const deliveries = await tx.sql.query(
         `SELECT d.id, d.number, d.status, d.carrier, d.tracking_no AS "trackingNo", d.ship_date::text AS "shipDate",
-                d.delivered_at AS "deliveredAt", d.proof_name AS "proofName", c.name AS "customerName"
+                d.delivered_at AS "deliveredAt", d.proof_name AS "proofName", c.name AS "customerName",
+                o.id AS "orderId", o.number AS "orderNumber", o.company_id AS "companyId"
            FROM sls_deliveries d JOIN sls_orders o ON o.id = d.order_id JOIN crm_companies c ON c.id = o.company_id
           WHERE d.workspace_id = $1 AND d.status = 'shipped'
           ORDER BY d.shipped_at DESC NULLS LAST
           LIMIT 30`,
         [workspaceId],
       );
-      return { items: rows.map((row) => this.shippingView(row)), deliveries };
+      return { currency: scope.settings.baseCurrency.toUpperCase(), items: rows.map((row) => this.shippingView(row)), deliveries };
     });
   }
 
@@ -560,10 +603,11 @@ export class SalesDeskService {
       await tx.sql.query(
         `UPDATE sls_orders
             SET shipping_method_id = $2, freight_amount = $3, promised_date = coalesce($4::date, promised_date),
-                total = subtotal + tax_total + $3, updated_at = now()
+                total = subtotal + tax_total + $3 + surcharge_amount, updated_at = now()
           WHERE id = $1`,
         [orderId, body.shippingMethodId ?? null, freight, promised],
       );
+      await stampOrderPromise(tx.sql, workspaceId, orderId);
       return this.orders.loadOrder(tx.sql, scope, orderId);
     });
   }
@@ -583,7 +627,12 @@ export class SalesDeskService {
   /** Available-to-promise: free stock now, then inbound purchase receipts, then the item lead time. */
   async promise(actor: Actor, workspaceId: string, query: z.infer<typeof promiseQuery>) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.promise);
+      const scope = await this.scope(tx, actor, workspaceId, S.promise);
+      const board = await this.promiseBoard(tx, workspaceId, query.warehouseId ?? null);
+      if (!query.itemId) {
+        return { currency: scope.settings.baseCurrency.toUpperCase(), ...board };
+      }
+      const quantity = query.quantity ?? 1;
       const [item] = await tx.sql.query<{ id: string; sku: string; name: string; leadTimeDays: number | null }>(
         `SELECT id, sku, name, lead_time_days AS "leadTimeDays" FROM scm_items WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`,
         [query.itemId, workspaceId],
@@ -606,7 +655,7 @@ export class SalesDeskService {
         [query.itemId, workspaceId, query.warehouseId ?? null],
       );
       const available = stock?.available ?? 0;
-      let remaining = Math.max(query.quantity - available, 0);
+      let remaining = Math.max(quantity - available, 0);
       let promiseDate = todayIso();
       let source: 'stock' | 'inbound' | 'lead_time' = 'stock';
       if (remaining > 0) {
@@ -621,16 +670,79 @@ export class SalesDeskService {
         promiseDate = addDaysIso(todayIso(), item.leadTimeDays ?? 14);
         source = 'lead_time';
       }
+      const waiting = await tx.sql.query(
+        `SELECT o.id, o.number, c.name AS "customerName", o.company_id AS "companyId",
+                (l.quantity - l.delivered_qty)::float AS "openQty", o.requested_date::text AS "requestedDate"
+           FROM sls_order_lines l
+           JOIN sls_orders o ON o.id = l.order_id
+           JOIN crm_companies c ON c.id = o.company_id
+          WHERE o.workspace_id = $1 AND l.item_id = $2 AND o.status = 'confirmed' AND l.delivered_qty < l.quantity
+            AND ($3::uuid IS NULL OR o.warehouse_id = $3)
+          ORDER BY o.requested_date NULLS LAST
+          LIMIT 12`,
+        [workspaceId, query.itemId, query.warehouseId ?? null],
+      );
       return {
-        item, quantity: query.quantity, available, short: Math.max(query.quantity - available, 0),
+        currency: scope.settings.baseCurrency.toUpperCase(),
+        item, quantity, available, short: Math.max(quantity - available, 0),
         promiseDate, source, inbound: inbound.map((row) => ({ quantity: row.qty, expected: row.expected })),
+        waiting, board,
       };
+    });
+  }
+
+  private async promiseBoard(tx: OrmTx, workspaceId: string, warehouseId: string | null) {
+    const items = await tx.sql.query<{
+      itemId: string; sku: string; name: string; openQty: number; orders: number; available: number; nextRequest: string | null;
+    }>(
+      `SELECT i.id AS "itemId", i.sku, i.name, sum(l.quantity - l.delivered_qty)::float AS "openQty",
+              count(DISTINCT o.id)::int AS orders, ${AVAILABLE_SQL('i.id', '$2')}::float AS available,
+              min(o.requested_date)::text AS "nextRequest"
+         FROM sls_order_lines l
+         JOIN sls_orders o ON o.id = l.order_id
+         JOIN scm_items i ON i.id = l.item_id
+        WHERE o.workspace_id = $1 AND o.status = 'confirmed' AND l.item_id IS NOT NULL AND l.delivered_qty < l.quantity
+          AND ($2::uuid IS NULL OR o.warehouse_id = $2)
+        GROUP BY i.id, i.sku, i.name
+        ORDER BY sum(l.quantity - l.delivered_qty) DESC
+        LIMIT 40`,
+      [workspaceId, warehouseId],
+    );
+    const orders = await tx.sql.query<{
+      id: string; number: string; companyId: string; customerName: string; openQty: number;
+      requestedDate: string | null; promisedDate: string | null;
+    }>(
+      `SELECT o.id, o.number, o.company_id AS "companyId", c.name AS "customerName",
+              sum(l.quantity - l.delivered_qty)::float AS "openQty",
+              o.requested_date::text AS "requestedDate", o.promised_date::text AS "promisedDate"
+         FROM sls_order_lines l
+         JOIN sls_orders o ON o.id = l.order_id
+         JOIN crm_companies c ON c.id = o.company_id
+        WHERE o.workspace_id = $1 AND o.status = 'confirmed' AND l.delivered_qty < l.quantity
+          AND ($2::uuid IS NULL OR o.warehouse_id = $2)
+        GROUP BY o.id, o.number, o.company_id, c.name, o.requested_date, o.promised_date
+        ORDER BY o.promised_date NULLS LAST, o.requested_date NULLS LAST
+        LIMIT 20`,
+      [workspaceId, warehouseId],
+    );
+    return {
+      items: items.map((row) => ({ ...row, short: Math.max(row.openQty - row.available, 0) })),
+      orders,
+    };
+  }
+
+  async promiseOrder(actor: Actor, workspaceId: string, orderId: string) {
+    return this.orm.run(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId, S.orders);
+      await this.requireDraft(tx, workspaceId, orderId);
+      await stampOrderPromise(tx.sql, workspaceId, orderId);
+      return this.orders.loadOrder(tx.sql, scope, orderId);
     });
   }
 
   async territories(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.territories);
+      const scope = await this.scope(tx, actor, workspaceId, S.territories);
       const rows = await tx.em.find(SlsTerritoryRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { name: 'ASC' } });
       const links = rows.length ? await tx.em.find(SlsTerritoryCustomerRecord, { where: { territoryId: In(rows.map((row) => row.id)) } }) : [];
       const booked = await tx.sql.query<{ companyId: string; booked: number }>(
@@ -640,11 +752,14 @@ export class SalesDeskService {
         [workspaceId],
       );
       const bookedBy = new Map(booked.map((row) => [row.companyId, row.booked]));
+      const names = await this.companyNames(tx, links.map((link) => link.companyId));
       return {
+        currency: scope.settings.baseCurrency.toUpperCase(),
         items: rows.map((row) => {
           const companyIds = links.filter((link) => link.territoryId === row.id).map((link) => link.companyId);
           return {
             id: row.id, name: row.name, region: row.region, ownerUserId: row.ownerUserId, companyIds,
+            customers: companyIds.map((id) => ({ id, name: names.get(id) ?? 'Customer', booked90: bookedBy.get(id) ?? 0 })),
             customerCount: companyIds.length,
             booked90: money(companyIds.reduce((sum, id) => sum + (bookedBy.get(id) ?? 0), 0)),
           };
@@ -683,10 +798,11 @@ export class SalesDeskService {
       await this.scope(tx, actor, workspaceId, S.schedules);
       const items = await tx.sql.query(
         `SELECT s.id, s.order_id AS "orderId", o.number AS "orderNumber", c.name AS "customerName", s.name, s.percent::float AS percent,
-                s.due_on::text AS "dueOn", s.status, s.invoice_id AS "invoiceId", o.total::float AS "orderTotal"
+                s.due_on::text AS "dueOn", s.status, s.invoice_id AS "invoiceId", v.invoice_number AS "invoiceNumber", o.total::float AS "orderTotal", o.currency
            FROM sls_billing_schedules s
            JOIN sls_orders o ON o.id = s.order_id
            JOIN crm_companies c ON c.id = o.company_id
+           LEFT JOIN crm_invoices v ON v.id = s.invoice_id
           WHERE s.workspace_id = $1
           ORDER BY s.due_on NULLS LAST, o.number`,
         [workspaceId],
@@ -723,15 +839,127 @@ export class SalesDeskService {
     });
   }
 
+  /** Raises the invoice for a ready milestone. The last open milestone bills whatever quantity is still uninvoiced. */
+  async invoiceSchedule(actor: Actor, workspaceId: string, id: string) {
+    return this.orm.run(async (tx) => {
+      const scope = await this.access.scope(tx.sql, actor, workspaceId, S.schedules, [S.invoices]);
+      const row = await tx.em.findOne(SlsBillingScheduleRecord, { where: { id, workspaceId } });
+      if (!row) throw new NotFoundError('Billing milestone', id);
+      if (row.status !== 'ready') throw new ConflictError('SLS_MILESTONE_STATE', 'Mark the milestone ready before invoicing it');
+      const [order] = await tx.sql.query<{
+        id: string; status: string; companyId: string; contactId: string | null; dealId: string | null;
+        currency: string; paymentTermsDays: number; ownerUserId: string | null; freight: number; surcharge: number; number: string;
+      }>(
+        `SELECT id, status, company_id AS "companyId", contact_id AS "contactId", deal_id AS "dealId", currency,
+                payment_terms_days AS "paymentTermsDays", owner_user_id AS "ownerUserId", freight_amount::float AS freight,
+                surcharge_amount::float AS surcharge, number
+           FROM sls_orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
+        [row.orderId, workspaceId],
+      );
+      if (!order) throw new NotFoundError('Sales order', row.orderId);
+      if (!['confirmed', 'completed'].includes(order.status)) throw new ConflictError('SLS_ORDER_STATE', 'Confirm the order before invoicing a milestone');
+      const open = await tx.sql.query<{ id: string }>(
+        `SELECT id FROM sls_billing_schedules WHERE order_id = $1 AND status NOT IN ('invoiced','cancelled')`,
+        [order.id],
+      );
+      const last = open.length === 1;
+      const [done] = await tx.sql.query<{ pct: number }>(
+        `SELECT coalesce(sum(percent), 0)::float AS pct FROM sls_billing_schedules WHERE order_id = $1 AND status = 'invoiced'`,
+        [order.id],
+      );
+      const through = Math.min(100, (done?.pct ?? 0) + num(row.percent));
+      const lines = await tx.sql.query<{
+        id: string; itemId: string | null; description: string; quantity: number; unitPrice: number; discountPct: number; taxRate: number; invoiced: number;
+      }>(
+        `SELECT l.id, l.item_id AS "itemId", l.description, l.quantity::float AS quantity, l.unit_price::float AS "unitPrice",
+                l.discount_pct::float AS "discountPct", l.tax_rate::float AS "taxRate",
+                coalesce((SELECT sum(il.quantity) FROM sls_invoice_lines il JOIN crm_invoices v ON v.id = il.invoice_id
+                           WHERE il.order_line_id = l.id AND v.status <> 'void' AND v.deleted_at IS NULL), 0)::float AS invoiced
+           FROM sls_order_lines l WHERE l.order_id = $1 ORDER BY l.line_no`,
+        [order.id],
+      );
+      const picks = lines.flatMap((line) => {
+        const target = last ? line.quantity : qty(line.quantity * through / 100);
+        const bill = qty(Math.min(line.quantity, target) - line.invoiced);
+        return bill > 0 ? [{ line, quantity: bill }] : [];
+      });
+      if (!picks.length) throw new ConflictError('SLS_NOTHING_TO_BILL', 'This milestone has nothing left to invoice');
+      const priced = picks.map((pick) => ({ ...pick, unitPrice: pick.line.unitPrice, discountPct: pick.line.discountPct, taxRate: pick.line.taxRate }));
+      const t = totals(priced);
+      const issuedOn = todayIso();
+      const invoiceId = randomUUID();
+      const number = await nextNumber(tx.sql, scope.organizationId, 'sls_invoice', { ...SLS_PREFIXES, ...scope.settings.prefixes });
+      await tx.sql.query(
+        `INSERT INTO crm_invoices (id, workspace_id, deal_id, company_id, contact_id, invoice_number, amount, subtotal, tax_total, currency, status,
+                                   due_on, notes, owner_user_id, sales_order_id, issued_on)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'sent',$11,$12,$13,$14,$15)`,
+        [invoiceId, workspaceId, order.dealId, order.companyId, order.contactId, number, t.total, t.subtotal, t.tax, order.currency,
+          row.dueOn ?? addDaysIso(issuedOn, order.paymentTermsDays), `${row.name} · ${order.number}`, order.ownerUserId ?? actor.userId, order.id, issuedOn],
+      );
+      for (const [i, pick] of priced.entries()) {
+        const amounts = priceLine(pick);
+        await tx.sql.query(
+          `INSERT INTO sls_invoice_lines (id, invoice_id, workspace_id, line_no, order_line_id, item_id, description, quantity, unit_price,
+                                          discount_pct, tax_rate, net_amount, tax_amount)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [randomUUID(), invoiceId, workspaceId, i + 1, pick.line.id, pick.line.itemId, pick.line.description, pick.quantity, pick.unitPrice,
+            pick.discountPct, pick.taxRate, amounts.net, amounts.tax],
+        );
+      }
+      const [prior] = await tx.sql.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM crm_invoices WHERE sales_order_id = $1 AND id <> $2 AND status <> 'void' AND deleted_at IS NULL`,
+        [order.id, invoiceId],
+      );
+      if ((prior?.n ?? 0) === 0) {
+        let lineNo = priced.length;
+        let extra = 0;
+        for (const charge of [{ name: 'Freight', amount: order.freight }, { name: 'Surcharge', amount: order.surcharge }]) {
+          if (charge.amount <= 0) continue;
+          lineNo += 1;
+          extra += charge.amount;
+          await tx.sql.query(
+            `INSERT INTO sls_invoice_lines (id, invoice_id, workspace_id, line_no, description, quantity, unit_price, discount_pct, tax_rate, net_amount, tax_amount)
+             VALUES ($1,$2,$3,$4,$5,1,$6,0,0,$6,0)`,
+            [randomUUID(), invoiceId, workspaceId, lineNo, charge.name, charge.amount],
+          );
+        }
+        if (extra > 0) await tx.sql.query(`UPDATE crm_invoices SET subtotal = coalesce(subtotal, 0) + $2, amount = amount + $2 WHERE id = $1`, [invoiceId, extra]);
+      }
+      await applyInvoiceTax(tx.sql, workspaceId, invoiceId, { reprice: true, issue: true, currency: scope.settings.baseCurrency });
+      row.status = 'invoiced';
+      row.invoiceId = invoiceId;
+      await tx.em.save(row);
+      await slsAudit(tx.sql, scope, 'sls_invoice', invoiceId, 'milestone_invoiced', { scheduleId: id, orderId: order.id }, number);
+      return { id, status: 'invoiced', invoiceId, number };
+    });
+  }
+
   async standingOrders(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.standing);
+      const scope = await this.scope(tx, actor, workspaceId, S.standing);
       const rows = await tx.em.find(SlsStandingOrderRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { nextRunOn: 'ASC' } });
       const names = await this.companyNames(tx, rows.map((row) => row.companyId));
+      const lines = rows.length
+        ? await tx.sql.query<{ standingOrderId: string; itemId: string; sku: string | null; itemName: string | null; quantity: number; unitPrice: number }>(
+          `SELECT l.standing_order_id AS "standingOrderId", l.item_id AS "itemId", i.sku, i.name AS "itemName", l.quantity::float AS quantity, l.unit_price::float AS "unitPrice"
+             FROM sls_standing_order_lines l
+             LEFT JOIN scm_items i ON i.id = l.item_id
+            WHERE l.standing_order_id = ANY($1::uuid[])`,
+          [rows.map((row) => row.id)],
+        )
+        : [];
+      const lastOrders = rows.map((row) => row.lastOrderId).filter((id): id is string => Boolean(id));
+      const lastNumbers = lastOrders.length
+        ? await tx.sql.query<{ id: string; number: string }>(`SELECT id, number FROM sls_orders WHERE id = ANY($1::uuid[])`, [lastOrders])
+        : [];
+      const lastBy = new Map(lastNumbers.map((row) => [row.id, row.number]));
       return {
+        currency: scope.settings.baseCurrency.toUpperCase(),
         items: rows.map((row) => ({
           id: row.id, number: row.number, name: row.name, companyId: row.companyId, customerName: names.get(row.companyId) ?? 'Customer',
           warehouseId: row.warehouseId, cadence: row.cadence, nextRunOn: row.nextRunOn, status: row.status, lastOrderId: row.lastOrderId,
+          lastOrderNumber: row.lastOrderId ? lastBy.get(row.lastOrderId) ?? null : null,
+          lines: lines.filter((line) => line.standingOrderId === row.id),
         })),
       };
     });
@@ -787,15 +1015,19 @@ export class SalesDeskService {
 
   async portalLinks(actor: Actor, workspaceId: string) {
     return this.orm.read(async (tx) => {
-      await this.scope(tx, actor, workspaceId, S.portal);
+      const scope = await this.scope(tx, actor, workspaceId, S.portal);
       const rows = await tx.sql.query(
-        `SELECT p.id, p.company_id AS "companyId", c.name AS "customerName", p.expires_at AS "expiresAt", p.created_at AS "createdAt", p.revoked_at AS "revokedAt"
+        `SELECT p.id, p.company_id AS "companyId", c.name AS "customerName", p.expires_at AS "expiresAt", p.created_at AS "createdAt", p.revoked_at AS "revokedAt",
+                (SELECT count(*)::int FROM sls_orders o WHERE o.company_id = p.company_id AND o.workspace_id = p.workspace_id AND o.status IN ('draft','confirmed')) AS "openOrders",
+                coalesce((SELECT sum(v.amount - v.amount_paid) FROM crm_invoices v WHERE v.company_id = p.company_id AND v.workspace_id = p.workspace_id AND v.status = 'sent' AND v.deleted_at IS NULL), 0)::float AS outstanding,
+                (SELECT o.id FROM sls_orders o WHERE o.company_id = p.company_id AND o.workspace_id = p.workspace_id AND o.status <> 'cancelled' ORDER BY o.created_at DESC LIMIT 1) AS "lastOrderId",
+                (SELECT o.number FROM sls_orders o WHERE o.company_id = p.company_id AND o.workspace_id = p.workspace_id AND o.status <> 'cancelled' ORDER BY o.created_at DESC LIMIT 1) AS "lastOrderNumber"
            FROM sls_portal_links p JOIN crm_companies c ON c.id = p.company_id
           WHERE p.workspace_id = $1
           ORDER BY p.created_at DESC`,
         [workspaceId],
       );
-      return { items: rows };
+      return { currency: scope.settings.baseCurrency.toUpperCase(), items: rows };
     });
   }
 
@@ -847,15 +1079,20 @@ export class SalesDeskService {
   }
 
   private async rankedCollections(tx: OrmTx, workspaceId: string) {
+    const [settings] = await tx.sql.query<{ days: number[] }>(
+      `SELECT dunning_days AS days FROM sls_desk_settings WHERE workspace_id = $1`,
+      [workspaceId],
+    );
+    const days = settings?.days?.length === 3 ? settings.days : [7, 21, 45];
     return tx.sql.query(
       `SELECT v.id AS "invoiceId", v.invoice_number AS number, c.name AS "customerName", v.company_id AS "companyId",
               (v.amount - v.amount_paid)::float AS outstanding, v.due_on::text AS "dueOn",
               greatest(current_date - v.due_on, 0)::int AS "daysOverdue",
               ((v.amount - v.amount_paid) * greatest(current_date - v.due_on, 1))::float AS priority,
               CASE
-                WHEN current_date - v.due_on >= 45 THEN 'Escalate to a final notice'
-                WHEN current_date - v.due_on >= 21 THEN 'Call the customer and agree a promise date'
-                WHEN current_date - v.due_on >= 7 THEN 'Send a firm reminder'
+                WHEN current_date - v.due_on >= $2 THEN 'Escalate to a final notice'
+                WHEN current_date - v.due_on >= $3 THEN 'Call the customer and agree a promise date'
+                WHEN current_date - v.due_on >= $4 THEN 'Send a firm reminder'
                 ELSE 'Send a friendly reminder'
               END AS "nextAction",
               EXISTS (SELECT 1 FROM sls_collection_cases s WHERE s.invoice_id = v.id AND s.status <> 'closed') AS "hasCase"
@@ -864,7 +1101,7 @@ export class SalesDeskService {
         WHERE v.workspace_id = $1 AND v.status = 'sent' AND v.deleted_at IS NULL AND v.due_on < current_date AND v.amount > v.amount_paid
         ORDER BY priority DESC
         LIMIT 40`,
-      [workspaceId],
+      [workspaceId, days[2], days[1], days[0]],
     );
   }
 
@@ -873,7 +1110,7 @@ export class SalesDeskService {
     if (!row) {
       row = tx.em.create(SlsDeskSettingsRecord, {
         workspaceId: scope.workspaceId, organizationId: scope.organizationId, approvalDiscountPct: '20', marginFloorPct: '10',
-        portalEnabled: true, updatedBy: null, updatedAt: new Date(),
+        portalEnabled: true, minOrderAmount: '0', updatedBy: null, updatedAt: new Date(),
       });
       await tx.em.save(row);
     }
@@ -881,7 +1118,7 @@ export class SalesDeskService {
   }
 
   private settingsView(row: SlsDeskSettingsRecord) {
-    return { approvalDiscountPct: num(row.approvalDiscountPct), marginFloorPct: num(row.marginFloorPct), portalEnabled: row.portalEnabled };
+    return { approvalDiscountPct: num(row.approvalDiscountPct), marginFloorPct: num(row.marginFloorPct), portalEnabled: row.portalEnabled, minOrderAmount: num(row.minOrderAmount) };
   }
 
   private async loadContract(tx: OrmTx, workspaceId: string, id: string) {

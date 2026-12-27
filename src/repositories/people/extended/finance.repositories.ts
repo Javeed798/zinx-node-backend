@@ -208,6 +208,10 @@ export type PayrollRunRow = {
   status: string;
   totalGross: string;
   totalNet: string;
+  totalEmployer: string;
+  journalId: string | null;
+  journalNumber: string | null;
+  bankFileAt: string | null;
   processedAt: string | null;
   createdBy: string;
   createdAt: string;
@@ -232,8 +236,10 @@ const RUN_SELECT = `
          to_char(r.period_start, 'YYYY-MM-DD') AS "periodStart",
          to_char(r.period_end, 'YYYY-MM-DD') AS "periodEnd",
          r.status, r.total_gross::text AS "totalGross", r.total_net::text AS "totalNet",
+         r.total_employer::text AS "totalEmployer",
          r.processed_at AS "processedAt", r.created_by AS "createdBy",
          r.created_at AS "createdAt", r.updated_at AS "updatedAt",
+         r.journal_id AS "journalId", r.journal_number AS "journalNumber", r.bank_file_at AS "bankFileAt",
          (SELECT count(*)::int FROM peo_payroll_lines l WHERE l.run_id = r.id) AS "lineCount"
     FROM peo_payroll_runs r`;
 
@@ -324,6 +330,10 @@ export class PayrollRepository {
       totalGross: 'total_gross',
       totalNet: 'total_net',
       processedAt: 'processed_at',
+      totalEmployer: 'total_employer',
+      journalId: 'journal_id',
+      journalNumber: 'journal_number',
+      bankFileAt: 'bank_file_at',
     };
     const sets: string[] = [];
     const params: unknown[] = [workspaceId, id];
@@ -347,6 +357,10 @@ export class PayrollRepository {
       `UPDATE peo_payroll_runs r SET
          total_gross = coalesce((SELECT sum(gross_pay) FROM peo_payroll_lines WHERE run_id = r.id), 0),
          total_net = coalesce((SELECT sum(net_pay) FROM peo_payroll_lines WHERE run_id = r.id), 0),
+         total_employer = coalesce((
+           SELECT sum(coalesce((l.components->'employer'->>'total')::numeric, 0))
+             FROM peo_payroll_lines l WHERE l.run_id = r.id
+         ), 0),
          updated_at = now()
        WHERE r.id = $1`,
       [runId],
@@ -422,6 +436,8 @@ export type BenefitPlanRow = {
   provider: string | null;
   description: string | null;
   isActive: boolean;
+  employeePremium: string;
+  employerPremium: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -446,7 +462,8 @@ export class BenefitRepository {
   async findPlan(sql: SqlExecutor, workspaceId: string, id: string): Promise<BenefitPlanRow | null> {
     const rows = await sql.query<BenefitPlanRow>(
       `SELECT p.id, p.workspace_id AS "workspaceId", p.name, p.kind, p.provider, p.description,
-              p.is_active AS "isActive", p.created_by AS "createdBy",
+              p.is_active AS "isActive", p.employee_premium::text AS "employeePremium",
+              p.employer_premium::text AS "employerPremium", p.created_by AS "createdBy",
               p.created_at AS "createdAt", p.updated_at AS "updatedAt",
               (SELECT count(*)::int FROM peo_benefit_enrollments e WHERE e.plan_id = p.id AND e.deleted_at IS NULL) AS "enrollmentCount"
          FROM peo_benefit_plans p
@@ -465,7 +482,8 @@ export class BenefitRepository {
     }
     const items = await sql.query<BenefitPlanRow>(
       `SELECT p.id, p.workspace_id AS "workspaceId", p.name, p.kind, p.provider, p.description,
-              p.is_active AS "isActive", p.created_by AS "createdBy",
+              p.is_active AS "isActive", p.employee_premium::text AS "employeePremium",
+              p.employer_premium::text AS "employerPremium", p.created_by AS "createdBy",
               p.created_at AS "createdAt", p.updated_at AS "updatedAt",
               (SELECT count(*)::int FROM peo_benefit_enrollments e WHERE e.plan_id = p.id AND e.deleted_at IS NULL) AS "enrollmentCount"
          FROM peo_benefit_plans p ${where}
@@ -498,8 +516,8 @@ export class BenefitRepository {
 
   async insertPlan(sql: SqlExecutor, id: string, workspaceId: string, createdBy: string, input: Record<string, unknown>) {
     await sql.query(
-      `INSERT INTO peo_benefit_plans (id, workspace_id, name, kind, provider, description, is_active, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `INSERT INTO peo_benefit_plans (id, workspace_id, name, kind, provider, description, is_active, employee_premium, employer_premium, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         id,
         workspaceId,
@@ -508,6 +526,8 @@ export class BenefitRepository {
         input.provider ?? null,
         input.description ?? null,
         input.isActive ?? true,
+        input.employeePremium ?? 0,
+        input.employerPremium ?? 0,
         createdBy,
       ],
     );
@@ -520,6 +540,8 @@ export class BenefitRepository {
       provider: 'provider',
       description: 'description',
       isActive: 'is_active',
+      employeePremium: 'employee_premium',
+      employerPremium: 'employer_premium',
     };
     const sets: string[] = [];
     const params: unknown[] = [workspaceId, id];

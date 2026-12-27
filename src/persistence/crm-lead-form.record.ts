@@ -23,6 +23,9 @@ export class CrmLeadFormRecord {
   @Column({ type: 'text', name: 'default_source', nullable: true })
   defaultSource!: string | null;
 
+  @Column({ type: 'jsonb' })
+  fields!: Array<{ key: string; label: string; type: 'text' | 'textarea'; required: boolean }>;
+
   @Column({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;
 

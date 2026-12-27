@@ -25,6 +25,7 @@ export type OpsSettingsRow = {
   useProductionGraph: boolean;
   maxConcurrentRuns: number;
   slaMinutes: number;
+  asyncRuns: boolean;
   updatedAt: string;
 };
 
@@ -34,6 +35,7 @@ const DEFAULT_SETTINGS: Omit<OpsSettingsRow, 'workspaceId' | 'updatedAt'> = {
   useProductionGraph: false,
   maxConcurrentRuns: 25,
   slaMinutes: 15,
+  asyncRuns: false,
 };
 
 export class AutomationOpsRepository {
@@ -49,6 +51,7 @@ export class AutomationOpsRepository {
       useProductionGraph: row.useProductionGraph,
       maxConcurrentRuns: row.maxConcurrentRuns,
       slaMinutes: row.slaMinutes,
+      asyncRuns: row.asyncRuns ?? false,
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -66,6 +69,7 @@ export class AutomationOpsRepository {
       useProductionGraph: patch.useProductionGraph ?? current.useProductionGraph,
       maxConcurrentRuns: patch.maxConcurrentRuns ?? current.maxConcurrentRuns,
       slaMinutes: patch.slaMinutes ?? current.slaMinutes,
+      asyncRuns: patch.asyncRuns ?? current.asyncRuns,
       updatedBy: actorId,
       updatedAt: new Date(),
     };
@@ -93,12 +97,28 @@ export class AutomationOpsRepository {
     return orm().find(AutomationDeploymentRecord, {
       where: environmentId ? { workspaceId, environmentId } : { workspaceId },
       order: { deployedAt: 'DESC' },
-      take: 200,
     });
   }
 
+  async listLiveDeployments(workspaceId: string) {
+    return orm().find(AutomationDeploymentRecord, {
+      where: { workspaceId, rolledBackAt: IsNull() },
+      order: { deployedAt: 'DESC' },
+    });
+  }
+
+  async pageDeployments(workspaceId: string, page: number, pageSize: number) {
+    const [items, total] = await orm().findAndCount(AutomationDeploymentRecord, {
+      where: { workspaceId },
+      order: { deployedAt: 'DESC' },
+      take: pageSize,
+      skip: (page - 1) * pageSize,
+    });
+    return { items, total };
+  }
+
   async insertDeployment(row: AutomationDeploymentRecord) {
-    await orm().insert(AutomationDeploymentRecord, row);
+    await orm().save(AutomationDeploymentRecord, row);
   }
 
   async liveDeployment(workspaceId: string, environmentId: string, workflowId: string) {
@@ -177,11 +197,28 @@ export class AutomationOpsRepository {
     await orm().insert(AutomationAlertEventRecord, row);
   }
 
-  async listSnippets(workspaceId: string) {
-    return orm().find(AutomationSnippetRecord, {
-      where: { workspaceId, deletedAt: IsNull() },
-      order: { updatedAt: 'DESC' },
-    });
+  async listSnippets(workspaceId: string, filter: { q?: string; skip?: number; take?: number } = {}) {
+    const qb = orm()
+      .createQueryBuilder(AutomationSnippetRecord, 's')
+      .where('s.workspaceId = :workspaceId', { workspaceId })
+      .andWhere('s.deletedAt IS NULL')
+      .orderBy('s.updatedAt', 'DESC');
+    if (filter.q) qb.andWhere('(s.name ILIKE :q OR coalesce(s.description, \'\') ILIKE :q)', { q: `%${filter.q}%` });
+    if (filter.take != null) qb.skip(filter.skip ?? 0).take(filter.take);
+    return qb.getMany();
+  }
+
+  async snippetSummary(workspaceId: string, q = '') {
+    const rows = await orm().query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE jsonb_array_length(coalesce(graph->'nodes', '[]'::jsonb)) > 0)::int AS "withSteps"
+         FROM automation_snippets
+        WHERE workspace_id = $1 AND deleted_at IS NULL
+          AND ($2 = '' OR name ILIKE '%' || $2 || '%' OR coalesce(description, '') ILIKE '%' || $2 || '%')`,
+      [workspaceId, q],
+    );
+    const row = rows[0] as { total: number; withSteps: number } | undefined;
+    return { total: row?.total ?? 0, withSteps: row?.withSteps ?? 0 };
   }
 
   async findSnippet(workspaceId: string, id: string) {
@@ -192,11 +229,24 @@ export class AutomationOpsRepository {
     await orm().save(AutomationSnippetRecord, row);
   }
 
-  async listConnectors(workspaceId: string) {
+  async listConnectors(workspaceId: string, page?: { skip: number; take: number } | null) {
     return orm().find(AutomationCustomConnectorRecord, {
       where: { workspaceId, deletedAt: IsNull() },
       order: { updatedAt: 'DESC' },
+      ...(page ? { skip: page.skip, take: page.take } : {}),
     });
+  }
+
+  async connectorSummary(workspaceId: string) {
+    const rows = await orm().query(
+      `SELECT count(*)::int AS total,
+              coalesce(sum(jsonb_array_length(coalesce(operations, '[]'::jsonb))), 0)::int AS operations,
+              count(*) FILTER (WHERE auth_kind <> 'none')::int AS "withAuth"
+         FROM automation_custom_connectors
+        WHERE workspace_id = $1 AND deleted_at IS NULL`,
+      [workspaceId],
+    );
+    return (rows[0] as { total: number; operations: number; withAuth: number } | undefined) ?? { total: 0, operations: 0, withAuth: 0 };
   }
 
   async findConnector(workspaceId: string, id: string) {
@@ -230,11 +280,24 @@ export class AutomationOpsRepository {
     await orm().insert(AutomationCommentRecord, row);
   }
 
-  async listApiKeys(workspaceId: string) {
+  async listApiKeys(workspaceId: string, page?: { skip: number; take: number } | null) {
     return orm().find(AutomationApiKeyRecord, {
       where: { workspaceId, revokedAt: IsNull() },
       order: { createdAt: 'DESC' },
+      ...(page ? { skip: page.skip, take: page.take } : {}),
     });
+  }
+
+  async apiKeySummary(workspaceId: string) {
+    const rows = await orm().query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE 'invoke' = ANY(scopes))::int AS invoke,
+              count(*) FILTER (WHERE 'mcp' = ANY(scopes))::int AS mcp
+         FROM automation_api_keys
+        WHERE workspace_id = $1 AND revoked_at IS NULL`,
+      [workspaceId],
+    );
+    return (rows[0] as { total: number; invoke: number; mcp: number } | undefined) ?? { total: 0, invoke: 0, mcp: 0 };
   }
 
   async insertApiKey(row: AutomationApiKeyRecord) {
@@ -314,8 +377,44 @@ export class AutomationOpsRepository {
     );
   }
 
-  async deadLetterBoard(sql: SqlExecutor, workspaceId: string) {
-    return sql.query<{
+  async deadLetterBoard(
+    sql: SqlExecutor,
+    workspaceId: string,
+    query: { page?: number; pageSize?: number; status?: string; q?: string } = {},
+  ) {
+    const params: unknown[] = [workspaceId];
+    const where = ['d.workspace_id = $1'];
+    if (query.status && query.status !== 'all') {
+      params.push(query.status);
+      where.push(`d.status = $${params.length}`);
+    }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(
+        `(w.name ILIKE $${params.length} OR coalesce(d.error_message, '') ILIKE $${params.length} OR e.mode ILIKE $${params.length})`,
+      );
+    }
+    const whereSql = where.join(' AND ');
+    const counts = await sql.query<{ status: string; n: number }>(
+      `SELECT d.status, count(*)::int AS n
+         FROM automation_dead_letters d
+        WHERE d.workspace_id = $1
+        GROUP BY d.status`,
+      [workspaceId],
+    );
+    const totalRows = await sql.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM automation_dead_letters d
+         JOIN automation_workflows w ON w.id = d.workflow_id
+         JOIN automation_executions e ON e.id = d.execution_id
+        WHERE ${whereSql}`,
+      params,
+    );
+    const limitSql = query.page ? ` LIMIT $${params.length + 1} OFFSET $${params.length + 2}` : '';
+    const listParams = query.page
+      ? [...params, query.pageSize ?? 25, ((query.page ?? 1) - 1) * (query.pageSize ?? 25)]
+      : params;
+    const items = await sql.query<{
       id: string;
       workflowId: string;
       workflowName: string;
@@ -333,11 +432,19 @@ export class AutomationOpsRepository {
          FROM automation_dead_letters d
          JOIN automation_workflows w ON w.id = d.workflow_id
          JOIN automation_executions e ON e.id = d.execution_id
-        WHERE d.workspace_id = $1
-        ORDER BY CASE d.status WHEN 'open' THEN 0 ELSE 1 END, d.created_at DESC
-        LIMIT 200`,
-      [workspaceId],
+        WHERE ${whereSql}
+        ORDER BY CASE d.status WHEN 'open' THEN 0 ELSE 1 END, d.created_at DESC${limitSql}`,
+      listParams,
     );
+    const byStatus = Object.fromEntries(counts.map((row) => [row.status, row.n]));
+    return {
+      items,
+      total: totalRows[0]?.n ?? 0,
+      open: byStatus.open ?? 0,
+      replayed: byStatus.replayed ?? 0,
+      dismissed: byStatus.dismissed ?? 0,
+      recorded: counts.reduce((sum, row) => sum + row.n, 0),
+    };
   }
 
   async workflowMap(sql: SqlExecutor, workspaceId: string) {

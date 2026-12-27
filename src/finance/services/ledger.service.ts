@@ -9,12 +9,13 @@ import { NotFoundError } from '../../errors/not-found-error.js';
 import type { SqlExecutor } from '../../platform/sql/sql-session.js';
 import type { UnitOfWork } from '../../platform/sql/unit-of-work.js';
 import { AccessLevel } from '../../rbac/access-level.js';
+import { pageFields, queryText, requestedPage, type ListQuery } from '../../http/list-page.js';
 import { audit, contains, type Page, pageFrom, paged, Params, todayIso } from '../../supply/common.js';
 import type { Actor } from '../../types/actor.js';
 import { type FinanceAccess, type FinanceScope, loadFinanceSettings } from '../access.js';
 import { ACCOUNT_TYPES, FINANCE_SLUGS as F, REVERSIBLE_SOURCES } from '../common.js';
 import { convertLines, requireRate } from '../fx.js';
-import { assertAccountCurrencies, assertAccounts, assertOpenPeriod, createJournal, type JournalLineInput, reverseJournal, validateLines, writeLines } from '../journal.js';
+import { assertAccountCurrencies, assertAccounts, assertBudgetControl, assertOpenPeriod, createJournal, type JournalLineInput, reverseJournal, validateLines, writeLines } from '../journal.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 
@@ -105,9 +106,37 @@ export class LedgerService {
 
   // ---- accounts
 
-  async accounts(actor: Actor, workspaceId: string, includeArchived: boolean) {
+  async accounts(actor: Actor, workspaceId: string, includeArchived: boolean, query: ListQuery = {}) {
     return this.sql.read(async (tx) => {
       const scope = await this.access.scope(tx, actor, workspaceId, F.accounts);
+      const page = requestedPage(query);
+      const q = queryText(query.q ?? query.search);
+      const params: unknown[] = [workspaceId, includeArchived];
+      let filter = `a.workspace_id = $1 AND ($2::boolean OR a.is_active)`;
+      if (q) {
+        params.push(`%${q}%`);
+        filter += ` AND (a.code ILIKE $${params.length} OR a.name ILIKE $${params.length})`;
+      }
+      const from = `FROM fin_accounts a
+           LEFT JOIN fin_journal_lines l ON l.account_id = a.id
+            AND EXISTS (SELECT 1 FROM fin_journal_entries e WHERE e.id = l.entry_id AND e.status <> 'draft')
+          WHERE ${filter}`;
+      const summaryRows = await tx.query<{ accountType: string; balance: number; count: number }>(
+        `SELECT a.account_type AS "accountType",
+                coalesce(sum(CASE WHEN a.account_type IN ('asset','expense') THEN coalesce(l.debit - l.credit, 0)
+                                  ELSE coalesce(l.credit - l.debit, 0) END), 0)::float AS balance,
+                count(DISTINCT a.id)::int AS count
+           ${from}
+          GROUP BY a.account_type`,
+        params,
+      );
+      const total = summaryRows.reduce((sum, row) => sum + row.count, 0);
+      const balances = Object.fromEntries(summaryRows.map((row) => [row.accountType, row.balance]));
+      let limit = '';
+      if (page) {
+        params.push(page.pageSize, page.offset);
+        limit = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
+      }
       const rows = await tx.query<AccountRow>(
         `SELECT a.id, a.code, a.name, a.account_type AS "accountType", a.subtype, a.system_key AS "systemKey",
                 a.parent_id AS "parentId", a.description, a.is_active AS "isActive",
@@ -118,14 +147,11 @@ export class LedgerService {
                 CASE WHEN a.currency IS NULL THEN NULL
                      WHEN a.account_type IN ('asset','expense') THEN coalesce(sum(coalesce(l.txn_debit, 0) - coalesce(l.txn_credit, 0)), 0)
                      ELSE coalesce(sum(coalesce(l.txn_credit, 0) - coalesce(l.txn_debit, 0)), 0) END::float AS "txnBalance"
-           FROM fin_accounts a
-           LEFT JOIN fin_journal_lines l ON l.account_id = a.id
-            AND EXISTS (SELECT 1 FROM fin_journal_entries e WHERE e.id = l.entry_id AND e.status <> 'draft')
-          WHERE a.workspace_id = $1 AND ($2::boolean OR a.is_active)
-          GROUP BY a.id ORDER BY a.code`,
-        [workspaceId, includeArchived],
+           ${from}
+          GROUP BY a.id ORDER BY a.code${limit}`,
+        params,
       );
-      return { currency: scope.settings.baseCurrency, items: rows };
+      return { currency: scope.settings.baseCurrency, items: rows, balances, ...pageFields(total, page) };
     });
   }
 
@@ -293,6 +319,9 @@ export class LedgerService {
         assertOpenPeriod(body.entryDate, scope.settings.lockDate);
       }
       const fx = await this.convert(tx, scope, body.entryDate, body.currency ?? null, body.exchangeRate ?? null, body.lines);
+      const total = validateLines(fx.lines).total;
+      if (body.post) await assertBudgetControl(tx, workspaceId, fx.lines);
+      const hold = body.post ? await this.holdForApproval(tx, workspaceId, total) : false;
       const created = await createJournal(tx, {
         organizationId: scope.organizationId,
         workspaceId,
@@ -300,13 +329,14 @@ export class LedgerService {
         memo: body.memo ?? null,
         currency: scope.settings.baseCurrency,
         lines: fx.lines,
-        status: body.post ? 'posted' : 'draft',
+        status: body.post && !hold ? 'posted' : 'draft',
         userId: actor.userId,
         txnCurrency: fx.currency,
         exchangeRate: fx.rate,
       });
-      await this.audit(tx, scope, 'fin_journal', created.id, body.post ? 'posted' : 'created', {}, created.number);
-      return created;
+      if (hold) await this.queueApproval(tx, workspaceId, created.id, actor.userId);
+      await this.audit(tx, scope, 'fin_journal', created.id, hold ? 'submitted' : body.post ? 'posted' : 'created', {}, created.number);
+      return { ...created, pendingApproval: hold };
     });
   }
 
@@ -360,14 +390,23 @@ export class LedgerService {
         `SELECT account_id AS "accountId", debit::float AS debit, credit::float AS credit FROM fin_journal_lines WHERE entry_id = $1`,
         [id],
       );
-      validateLines(lines);
+      const checked = validateLines(lines);
       await assertAccounts(tx, workspaceId, lines);
+      await assertBudgetControl(tx, workspaceId, lines);
+      if (await this.holdForApproval(tx, workspaceId, checked.total)) {
+        const approval = await tx.query<{ status: string }>(`SELECT status FROM fin_journal_approvals WHERE journal_id = $1`, [id]);
+        if (approval[0]?.status !== 'approved') {
+          await this.queueApproval(tx, workspaceId, id, actor.userId);
+          await this.audit(tx, scope, 'fin_journal', id, 'submitted', {}, entry.number);
+          return { id, pendingApproval: true };
+        }
+      }
       await tx.query(
         `UPDATE fin_journal_entries SET status = 'posted', posted_by = $2, posted_at = now(), updated_at = now() WHERE id = $1`,
         [id, actor.userId],
       );
       await this.audit(tx, scope, 'fin_journal', id, 'posted', {}, entry.number);
-      return { id };
+      return { id, pendingApproval: false };
     });
   }
 
@@ -403,6 +442,24 @@ export class LedgerService {
     if (!currency || currency.toUpperCase() === scope.settings.baseCurrency) return { currency: null, rate: null, lines: [...lines] };
     const used = rate ?? (await requireRate(tx, scope.organizationId, currency, scope.settings.baseCurrency, entryDate)).rate;
     return { currency: currency.toUpperCase(), rate: used, lines: convertLines(lines, used) };
+  }
+
+  private async holdForApproval(tx: SqlExecutor, workspaceId: string, total: number): Promise<boolean> {
+    const [row] = await tx.query<{ require: boolean; threshold: number }>(
+      `SELECT require_journal_approval AS require, journal_approval_threshold::float AS threshold
+         FROM fin_control_settings WHERE workspace_id = $1`,
+      [workspaceId],
+    );
+    return !!row?.require && total >= row.threshold;
+  }
+
+  private async queueApproval(tx: SqlExecutor, workspaceId: string, journalId: string, userId: string): Promise<void> {
+    await tx.query(
+      `INSERT INTO fin_journal_approvals (id, workspace_id, journal_id, status, requested_by)
+       VALUES ($1, $2, $3, 'pending', $4)
+       ON CONFLICT (journal_id) DO NOTHING`,
+      [randomUUID(), workspaceId, journalId, userId],
+    );
   }
 
   private async lockDraft(tx: SqlExecutor, workspaceId: string, id: string) {

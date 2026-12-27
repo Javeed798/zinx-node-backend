@@ -11,7 +11,8 @@ import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import { AccessLevel } from '../rbac/access-level.js';
 import { ISO_DATE, priceLine, SLS_PREFIXES, SLS_SLUGS, totals } from '../sales/common.js';
 import type { SupplyAccess, SupplyScope } from '../supply/access.js';
-import { addDaysIso, contains, money, nextNumber, Params, todayIso } from '../supply/common.js';
+import { addDaysIso, contains, money, nextNumber, pageFrom, Params, todayIso } from '../supply/common.js';
+import { pageItems } from '../services/work-page.js';
 import { auditOf } from '../supply/context.js';
 import type { Actor } from '../types/actor.js';
 
@@ -30,6 +31,8 @@ export const portfolioQuery = z.object({
   q: z.string().trim().max(200).optional(),
   model: z.enum([...BILLING_MODELS, 'all']).optional(),
   view: z.enum(['all', 'over_budget', 'unbilled', 'at_risk']).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
 });
 export const settingsBody = z.object({
   billingModel: z.enum(BILLING_MODELS),
@@ -215,11 +218,12 @@ export class ProjectAccountingService {
         where.push(`(p.name ILIKE ${t} OR p.code ILIKE ${t} OR c.name ILIKE ${t})`);
       }
       if (query.model && query.model !== 'all') where.push(`coalesce(f.billing_model, 'non_billable') = ${p.add(query.model)}`);
-      const rows = (await tx.query<RollupRow>(`${ROLLUP} WHERE ${where.join(' AND ')} ORDER BY p.name LIMIT 500`, p.values)).map(derive);
+      const rows = (await tx.query<RollupRow>(`${ROLLUP} WHERE ${where.join(' AND ')} ORDER BY p.name`, p.values)).map(derive);
       const view = query.view ?? 'all';
       const items = rows.filter((r) =>
         view === 'over_budget' ? r.risk === 'over' : view === 'at_risk' ? r.risk !== 'ok' : view === 'unbilled' ? r.unbilled > 0.005 : true,
       );
+      const paged = query.page ? pageItems(items, pageFrom(query)) : { items };
       const sum = (f: (r: (typeof rows)[number]) => number) => money(rows.reduce((a, r) => a + f(r), 0));
       return {
         currency: scope.settings.baseCurrency,
@@ -236,7 +240,7 @@ export class ProjectAccountingService {
           overBudget: rows.filter((r) => r.risk === 'over').length,
           hours: sum((r) => r.hours),
         },
-        items,
+        ...paged,
       };
     });
   }

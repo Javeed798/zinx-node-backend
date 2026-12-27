@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import type { AutomationController } from '../controllers/automation.controller.js';
 import type { AutomationOpsController } from '../controllers/automation-ops.controller.js';
+import type { AutomationScaleController } from '../controllers/automation-scale.controller.js';
 import type { AutomationPlatformController } from '../controllers/automation-platform.controller.js';
 import type { RequireAuthMiddleware } from '../middleware/require-auth.middleware.js';
 import type { RequirePermissionFactory } from '../middleware/require-permission.middleware.js';
@@ -19,6 +20,7 @@ export class AutomationRoutes {
     workspaceProduct: RequireWorkspaceProductFactory,
     platform?: AutomationPlatformController,
     ops?: AutomationOpsController,
+    scale?: AutomationScaleController,
   ) {
     this.router = Router({ mergeParams: true });
     this.router.post('/hooks/:token', controller.invokeWebhook);
@@ -30,6 +32,9 @@ export class AutomationRoutes {
       this.router.post('/api/:workflowId/invoke', ops.invokeApi);
       this.router.post('/mcp', ops.mcp);
       this.router.post('/mcp/:token', ops.mcp);
+    }
+    if (scale) {
+      this.router.post('/callbacks/:token', scale.callback);
     }
 
     this.router.use(requireAuth.handler);
@@ -98,6 +103,12 @@ export class AutomationRoutes {
 
     this.router.get('/data-tables', workflowsRead, controller.listDataTables);
     this.router.post('/data-tables', workflowsWrite, controller.createDataTable);
+    this.router.patch('/data-tables/:tableId', workflowsUpdate, controller.renameDataTable);
+    this.router.delete('/data-tables/:tableId', workflowsUpdate, controller.deleteDataTable);
+    this.router.get('/data-tables/:tableId/rows', workflowsRead, controller.listDataTableRows);
+    this.router.post('/data-tables/:tableId/rows', workflowsWrite, controller.insertDataTableRow);
+    this.router.patch('/data-tables/:tableId/rows/:rowId', workflowsUpdate, controller.updateDataTableRow);
+    this.router.delete('/data-tables/:tableId/rows/:rowId', workflowsUpdate, controller.deleteDataTableRow);
 
     // Phase 1: Folders
     this.router.get('/folders', workflowsRead, controller.listFolders);
@@ -156,6 +167,17 @@ export class AutomationRoutes {
       this.router.post('/workflows/:workflowId/publish-requests', workflowsUpdate, ops.requestPublish);
       this.router.post('/publish-requests/:requestId/decision', workflowsUpdate, ops.decidePublish);
       this.router.get('/map', workflowsRead, ops.map);
+    }
+
+    if (scale) {
+      this.router.get('/workflows/:workflowId/evaluations', workflowsRead, scale.datasets);
+      this.router.post('/workflows/:workflowId/evaluations', workflowsWrite, scale.createDataset);
+      this.router.delete('/evaluations/:datasetId', workflowsUpdate, scale.deleteDataset);
+      this.router.post('/evaluations/:datasetId/cases', workflowsWrite, scale.addCase);
+      this.router.delete('/evaluations/:datasetId/cases/:caseId', workflowsUpdate, scale.deleteCase);
+      this.router.post('/evaluations/:datasetId/run', workflowsUpdate, scale.runDataset);
+      this.router.get('/queue', executionsRead, scale.jobs);
+      this.router.post('/queue/drain', executionsUpdate, scale.drain);
     }
   }
 }

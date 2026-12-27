@@ -6,6 +6,7 @@ import { ConflictError } from '../../errors/conflict-error.js';
 import { NotFoundError } from '../../errors/not-found-error.js';
 import type { SqlExecutor } from '../../platform/sql/sql-session.js';
 import type { UnitOfWork } from '../../platform/sql/unit-of-work.js';
+import { pageFields, requestedPage, type ListQuery } from '../../http/list-page.js';
 import type { Actor } from '../../types/actor.js';
 import {
   DEFAULT_TARGETS,
@@ -41,14 +42,23 @@ export class SlaService {
     private readonly access: ServiceAccess,
   ) {}
 
-  async policies(actor: Actor, workspaceId: string) {
+  async policies(actor: Actor, workspaceId: string, query: ListQuery = {}) {
     return this.sql.read(async (tx) => {
       await this.access.scope(tx, actor, workspaceId, S.slas);
-      return this.list(tx, workspaceId);
+      const page = requestedPage(query);
+      const items = await this.list(tx, workspaceId, page);
+      if (!page) return items;
+      const total = (
+        await tx.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM svc_sla_policies WHERE workspace_id = $1 AND deleted_at IS NULL`,
+          [workspaceId],
+        )
+      )[0]?.count ?? 0;
+      return { items, ...pageFields(total, page) };
     });
   }
 
-  private async list(tx: SqlExecutor, workspaceId: string) {
+  private async list(tx: SqlExecutor, workspaceId: string, page: ReturnType<typeof requestedPage> = null) {
     return tx.query(
       `SELECT p.id, p.name, p.description, p.is_default AS "isDefault", p.is_active AS "isActive", p.company_ids AS "companyIds",
               coalesce((SELECT json_agg(json_build_object('id', c.id, 'name', c.name) ORDER BY c.name)
@@ -66,8 +76,9 @@ export class SlaService {
               p.updated_at AS "updatedAt"
          FROM svc_sla_policies p
         WHERE p.workspace_id = $1 AND p.deleted_at IS NULL
-        ORDER BY p.is_default DESC, p.name`,
-      [workspaceId],
+        ORDER BY p.is_default DESC, p.name
+        ${page ? 'LIMIT $2 OFFSET $3' : ''}`,
+      page ? [workspaceId, page.pageSize, page.offset] : [workspaceId],
     );
   }
 

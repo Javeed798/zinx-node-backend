@@ -49,7 +49,17 @@ export class WhiteboardController extends BaseController {
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'all';
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : null;
     const kind = typeof req.query.kind === 'string' ? req.query.kind : null;
-    this.ok(res, await this.whiteboards.list(actorOf(req), workspaceId, scope, projectId, kind));
+    const pageRaw = Number(req.query.page);
+    const pageSizeRaw = Number(req.query.pageSize);
+    const q = typeof req.query.q === 'string' ? req.query.q : null;
+    this.ok(
+      res,
+      await this.whiteboards.list(actorOf(req), workspaceId, scope, projectId, kind, {
+        page: Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : undefined,
+        pageSize: Number.isInteger(pageSizeRaw) && pageSizeRaw > 0 ? pageSizeRaw : undefined,
+        q,
+      }),
+    );
   };
 
   create = async (req: Request, res: Response): Promise<void> => {

@@ -14,6 +14,7 @@ import {
   EXPENSES_SLUG,
   PAYROLL_SLUG,
 } from '../../services/people/extended/finance.service.js';
+import { createUploadMiddleware } from '../../files/upload-middleware.js';
 
 /** Compensation, payroll, benefits and expenses. */
 export class FinanceRoutes {
@@ -47,11 +48,17 @@ export class FinanceRoutes {
     r.get('/payroll/overview', payRead, payroll.overview);
     r.get('/payroll/analytics', payRead, payroll.analytics);
     r.get('/payroll/export', payRead, payroll.export);
+    r.get('/payroll/settings', payHr, payroll.settings);
+    r.patch('/payroll/settings', payHr, payroll.saveSettings);
+    r.get('/payroll/profiles', payHr, payroll.listProfiles);
+    r.patch('/payroll/profiles/:employeeId', payHr, payroll.saveProfile);
     r.get('/payroll/runs', payRead, payroll.listRuns);
     r.post('/payroll/runs', payHr, payroll.createRun);
     r.get('/payroll/runs/:runId', payRead, payroll.getRun);
     r.patch('/payroll/runs/:runId', payHr, payroll.updateRun);
+    r.post('/payroll/runs/:runId/generate', payHr, payroll.generateRun);
     r.post('/payroll/runs/:runId/post', payHr, payroll.postRun);
+    r.get('/payroll/runs/:runId/bank-file', payHr, payroll.bankFile);
     r.post('/payroll/runs/:runId/lines', payHr, payroll.addLine);
     r.patch('/payroll/lines/:lineId', payHr, payroll.updateLine);
 
@@ -72,9 +79,16 @@ export class FinanceRoutes {
 
     const expRead = permit.require(EXPENSES_SLUG, AccessLevel.READ).handler;
     const expHr = permit.require(EXPENSES_SLUG, AccessLevel.UPDATE).handler;
+    const receiptUpload = createUploadMiddleware({
+      maxBytes: 8 * 1024 * 1024,
+      allowedMimes: new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain']),
+    });
     r.get('/expenses/overview', expRead, expenses.overview);
     r.get('/expenses/analytics', expRead, expenses.analytics);
     r.get('/expenses/export', expRead, expenses.export);
+    r.get('/expenses/captures', expRead, expenses.listCaptures);
+    r.post('/expenses/captures', expRead, receiptUpload, expenses.capture);
+    r.post('/expenses/captures/:captureId/confirm', expRead, expenses.confirmCapture);
     r.get('/expenses', expRead, expenses.list);
     r.post('/expenses', expRead, expenses.create);
     r.get('/expenses/:expenseId', expRead, expenses.get);

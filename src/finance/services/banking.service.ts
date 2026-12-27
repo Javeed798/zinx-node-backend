@@ -223,7 +223,7 @@ export class BankingService {
       const scope = await this.access.scope(tx, actor, workspaceId, F.banking);
       const account = await this.bankAccount(tx, workspaceId, bankAccountId);
       const select = `SELECT s.id, s.statement_date::text AS "statementDate", s.opening_balance::float AS "openingBalance",
-                s.closing_balance::float AS "closingBalance", s.status, s.file_name AS "fileName", s.created_at AS "createdAt",
+                s.closing_balance::float AS "closingBalance", s.status, s.source, s.file_name AS "fileName", s.created_at AS "createdAt",
                 s.reconciled_at AS "reconciledAt", trim(concat_ws(' ', ru.first_name, ru.last_name)) AS "reconciledByName",
                 count(l.id)::int AS lines,
                 count(l.id) FILTER (WHERE l.status = 'unmatched')::int AS unmatched,
@@ -749,6 +749,81 @@ export class BankingService {
       if (!rows.length) throw new NotFoundError('Bank rule', id);
       await this.audit(tx, scope, 'fin_bank_rule', id, 'deleted');
       return { id };
+    });
+  }
+
+  /**
+   * Posts newly ingested feed transactions onto an open feed statement, skipping
+   * fingerprints already seen on the account, then auto-matches the ledger.
+   */
+  async ingestFeedLines(
+    workspaceId: string,
+    bankAccountId: string,
+    userId: string,
+    lines: readonly { feedTxnId: string; txnDate: string; description: string; reference: string | null; amount: number }[],
+    statementDate: string,
+  ) {
+    if (!lines.length) return { statementId: null as string | null, imported: 0, autoMatched: 0 };
+    return this.sql.run(async (tx) => {
+      const account = await this.bankAccount(tx, workspaceId, bankAccountId);
+      if (!account.isActive) throw new DomainError('FIN_BANK_INACTIVE', 'This bank account is archived');
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('fin-bank:' || $1))`, [bankAccountId]);
+      const [open] = await tx.query<{ id: string; openingBalance: number; statementDate: string }>(
+        `SELECT id, opening_balance::float AS "openingBalance", statement_date::text AS "statementDate"
+           FROM fin_bank_statements WHERE bank_account_id = $1 AND status = 'open' AND source = 'feed'
+           ORDER BY statement_date DESC, created_at DESC LIMIT 1 FOR UPDATE`,
+        [bankAccountId],
+      );
+      let statementId = open?.id ?? null;
+      let opening = open?.openingBalance ?? 0;
+      if (!statementId) {
+        const [prev] = await tx.query<{ closing: number; statementDate: string }>(
+          `SELECT closing_balance::float AS closing, statement_date::text AS "statementDate"
+             FROM fin_bank_statements WHERE bank_account_id = $1 ORDER BY statement_date DESC, created_at DESC LIMIT 1`,
+          [bankAccountId],
+        );
+        opening = prev?.closing ?? 0;
+        const date = prev && statementDate < prev.statementDate ? prev.statementDate : statementDate;
+        statementId = randomUUID();
+        await tx.query(
+          `INSERT INTO fin_bank_statements (id, workspace_id, bank_account_id, statement_date, opening_balance, closing_balance, status, file_name, source, created_by)
+           VALUES ($1,$2,$3,$4,$5,$5,'open',$6,'feed',$7)`,
+          [statementId, workspaceId, bankAccountId, date, money(opening), 'Bank feed', userId],
+        );
+      }
+      const existing = new Set(
+        (await tx.query<{ fingerprint: string }>(`SELECT fingerprint FROM fin_bank_lines WHERE bank_account_id = $1`, [bankAccountId])).map((r) => r.fingerprint),
+      );
+      const [maxLine] = await tx.query<{ n: number }>(`SELECT coalesce(max(line_no),0)::int AS n FROM fin_bank_lines WHERE statement_id = $1`, [statementId]);
+      let lineNo = maxLine?.n ?? 0;
+      let imported = 0;
+      for (const line of lines) {
+        if (!line.amount) continue;
+        const fp = fingerprint({ ...line, reference: line.reference ?? line.feedTxnId });
+        if (existing.has(fp)) {
+          await tx.query(`UPDATE fin_bank_feed_txns SET statement_line_id = statement_line_id WHERE id = $1`, [line.feedTxnId]);
+          continue;
+        }
+        existing.add(fp);
+        lineNo += 1;
+        const lineId = randomUUID();
+        await tx.query(
+          `INSERT INTO fin_bank_lines (id, workspace_id, statement_id, bank_account_id, line_no, txn_date, description, reference, amount, fingerprint, status, feed_txn_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unmatched',$11)`,
+          [lineId, workspaceId, statementId, bankAccountId, lineNo, line.txnDate, line.description, line.reference, money(line.amount), fp, line.feedTxnId],
+        );
+        await tx.query(`UPDATE fin_bank_feed_txns SET statement_line_id = $2 WHERE id = $1`, [line.feedTxnId, lineId]);
+        imported += 1;
+      }
+      const [sum] = await tx.query<{ amount: number }>(`SELECT coalesce(sum(amount),0)::float AS amount FROM fin_bank_lines WHERE statement_id = $1`, [statementId]);
+      const maxDate = lines.reduce((d, l) => (l.txnDate > d ? l.txnDate : d), open?.statementDate ?? statementDate);
+      await tx.query(`UPDATE fin_bank_statements SET closing_balance = $2, statement_date = GREATEST(statement_date, $3::date) WHERE id = $1`, [
+        statementId,
+        money(opening + (sum?.amount ?? 0)),
+        maxDate,
+      ]);
+      const autoMatched = await this.autoMatchIn(tx, workspaceId, statementId, userId);
+      return { statementId, imported, autoMatched };
     });
   }
 }

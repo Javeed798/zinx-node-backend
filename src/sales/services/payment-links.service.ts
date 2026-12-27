@@ -16,6 +16,7 @@ import { decryptJson, encryptJson } from '../../services/automation-crypto.js';
 import type { SupplyAccess, SupplyScope } from '../../supply/access.js';
 import { addDaysIso, audit, money, nextNumber, todayIso } from '../../supply/common.js';
 import type { Actor } from '../../types/actor.js';
+import { applyInvoiceTax } from '../../finance/invoice-tax.js';
 import { priceLine, SLS_PREFIXES, SLS_SLUGS as S, slsAudit } from '../common.js';
 import {
   checkoutState, type GatewayBases, type GatewayKeys, probeKeys, PROVIDER_LABEL, PROVIDERS, type Provider, RAZORPAY_CURRENCIES,
@@ -409,7 +410,11 @@ export class PaymentLinksService {
       );
       await tx.query(`UPDATE sls_payment_attempts SET status = 'paid', payment_id = $2, payment_ref = $3, updated_at = now() WHERE id = $1`, [attemptId, paymentId, paymentRef]);
       const left = money(invoice.amount - invoice.amountPaid - applied);
-      if (left <= 0) await tx.query(`UPDATE sls_payment_links SET status = 'paid', paid_at = now(), updated_at = now() WHERE invoice_id = $1 AND status = 'open'`, [invoice.id]);
+      if (left <= 0) {
+        await tx.query(`UPDATE sls_payment_links SET status = 'paid', paid_at = now(), updated_at = now() WHERE invoice_id = $1 AND status = 'open'`, [invoice.id]);
+        await tx.query(`UPDATE pos_orders SET status = 'paid' WHERE invoice_id = $1 AND status = 'awaiting_payment'`, [invoice.id]);
+        await tx.query(`UPDATE shp_orders SET status = 'paid', updated_at = now() WHERE invoice_id = $1 AND status = 'placed'`, [invoice.id]);
+      }
       await audit(tx, {
         organizationId: link!.organizationId, workspaceId: link!.workspaceId, actor: { type: 'system', id: null },
         entity: 'sls_payment', entityId: paymentId, entityRef: number, action: 'recorded',
@@ -495,6 +500,7 @@ export class PaymentLinksService {
         [randomUUID(), id, workspaceId, i + 1, l.itemId, l.description.slice(0, 500), l.quantity, l.unitPrice, l.discountPct, quote.taxRate, l.net, l.tax],
       );
     }
+    await applyInvoiceTax(tx, workspaceId, id, { reprice: true, issue: true, currency: quote.currency });
     await audit(tx, {
       organizationId: org!.id, workspaceId, actor: { type: 'system', id: null }, entity: 'sls_invoice', entityId: id, entityRef: number,
       action: 'issued', data: { quoteId, total },
