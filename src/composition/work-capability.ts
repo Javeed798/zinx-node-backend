@@ -53,9 +53,6 @@ export function createWorkCapabilityModule(deps: {
         void control.runScheduledControl().catch((error: unknown) => {
           deps.logger.warn({ err: error }, 'work control tick failed');
         });
-        void delivery.runScheduledDelivery().catch((error: unknown) => {
-          deps.logger.warn({ err: error }, 'work delivery tick failed');
-        });
       };
       tick();
       timer = setInterval(tick, 60_000);

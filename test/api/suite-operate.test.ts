@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 describe('suite operate', () => {
-  it('runs price books, packages, discounts, templates, territories, upsell, feedback, checks, and funnels', async () => {
+  it('runs price books, packages, discounts, templates, territories, upsell, and feedback', async () => {
     const book = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/price-books`, {
       name: 'India list',
       currency: 'INR',
@@ -84,24 +84,5 @@ describe('suite operate', () => {
     const closed = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/nps/${nps.body.id}/close`);
     expect(closed.status, JSON.stringify(closed.body)).toBe(200);
     expect(closed.body.status).toBe('closed');
-
-    const check = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/people/checks`, {
-      candidate: 'Meera Shah',
-      kind: 'employment',
-    });
-    expect(check.status, JSON.stringify(check.body)).toBe(201);
-    const cleared = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/people/checks/${check.body.id}/clear`);
-    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
-    expect(cleared.body.status).toBe('cleared');
-
-    const funnel = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/funnels`, {
-      name: 'Lead to close',
-      stages: 'Lead, Qualified, Won',
-      conversion: 18,
-    });
-    expect(funnel.status, JSON.stringify(funnel.body)).toBe(201);
-    const funnelClosed = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/funnels/${funnel.body.id}/close`);
-    expect(funnelClosed.status, JSON.stringify(funnelClosed.body)).toBe(200);
-    expect(funnelClosed.body.status).toBe('closed');
   });
 });

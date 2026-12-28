@@ -13,13 +13,13 @@ function cols() {
 
 const c = cols();
 
-@Entity({ name: 'mfg_iot' })
-export class MfgIotRecord {
+@Entity({ name: 'crm_duplicates' })
+export class CrmDuplicateRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) asset!: string;
-  @Column({ type: 'text' }) reading!: string;
+  @Column({ type: 'text', name: 'match_key' }) matchKey!: string;
+  @Column({ type: 'text', name: 'record_name' }) recordName!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -27,13 +27,13 @@ export class MfgIotRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'ins_embedded' })
-export class InsEmbeddedRecord {
+@Entity({ name: 'crm_account_hierarchy' })
+export class CrmAccountHierarchyRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) board!: string;
-  @Column({ type: 'text' }) source!: string;
+  @Column({ type: 'text' }) parent!: string;
+  @Column({ type: 'text' }) child!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -41,13 +41,13 @@ export class InsEmbeddedRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'crm_care_plans' })
-export class CrmCarePlanRecord {
+@Entity({ name: 'crm_field_history' })
+export class CrmFieldHistoryRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) patient!: string;
-  @Column({ type: 'text' }) plan!: string;
+  @Column({ type: 'text', name: 'record_ref' }) recordRef!: string;
+  @Column({ type: 'text', name: 'field_name' }) fieldName!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -55,13 +55,13 @@ export class CrmCarePlanRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'scm_van_stock' })
-export class ScmVanStockRecord {
+@Entity({ name: 'crm_wealth' })
+export class CrmWealthRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) van!: string;
-  @Column({ type: 'text' }) item!: string;
+  @Column({ type: 'text' }) household!: string;
+  @Column({ type: 'text' }) advisor!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -69,13 +69,13 @@ export class ScmVanStockRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'scm_partner_fulfillment' })
-export class ScmPartnerFulfillmentRecord {
+@Entity({ name: 'svc_swarming' })
+export class SvcSwarmingRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) partner!: string;
-  @Column({ type: 'text', name: 'order_ref' }) orderRef!: string;
+  @Column({ type: 'text', name: 'ticket_ref' }) ticketRef!: string;
+  @Column({ type: 'text' }) member!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -83,13 +83,13 @@ export class ScmPartnerFulfillmentRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'shp_marketplace' })
-export class ShpMarketplaceRecord {
+@Entity({ name: 'fin_tax_provision' })
+export class FinTaxProvisionRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) channel!: string;
-  @Column({ type: 'text' }) listing!: string;
+  @Column({ type: 'text' }) period!: string;
+  @Column({ type: 'text', name: 'tax_name' }) taxName!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -97,13 +97,13 @@ export class ShpMarketplaceRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'peo_privileged_access' })
-export class PeoPrivilegedAccessRecord {
+@Entity({ name: 'fin_electronic_payments' })
+export class FinElectronicPaymentRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) person!: string;
-  @Column({ type: 'text' }) privilege!: string;
+  @Column({ type: 'text', name: 'payment_ref' }) paymentRef!: string;
+  @Column({ type: 'text' }) bank!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;
@@ -111,12 +111,26 @@ export class PeoPrivilegedAccessRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'peo_phishing' })
-export class PeoPhishingRecord {
+@Entity({ name: 'shp_merchandising' })
+export class ShpMerchandisingRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) campaign!: string;
+  @Column({ type: 'text' }) assortment!: string;
+  @Column({ type: 'text', name: 'store_name' }) storeName!: string;
+  @Column({ type: 'text' }) status!: string;
+  @Column(c.createdBy) createdBy!: string | null;
+  @Column(c.createdAt) createdAt!: Date;
+  @Column(c.updatedAt) updatedAt!: Date;
+  @Column(c.deletedAt) deletedAt!: Date | null;
+}
+
+@Entity({ name: 'ins_customer_voice' })
+export class InsCustomerVoiceRecord {
+  @PrimaryColumn('uuid') id!: string;
+  @Column(c.organizationId) organizationId!: string;
+  @Column(c.workspaceId) workspaceId!: string;
+  @Column({ type: 'text' }) survey!: string;
   @Column({ type: 'text' }) audience!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
@@ -125,13 +139,41 @@ export class PeoPhishingRecord {
   @Column(c.deletedAt) deletedAt!: Date | null;
 }
 
-@Entity({ name: 'wrk_backups' })
-export class WrkBackupRecord {
+@Entity({ name: 'peo_identity_access' })
+export class PeoIdentityAccessRecord {
   @PrimaryColumn('uuid') id!: string;
   @Column(c.organizationId) organizationId!: string;
   @Column(c.workspaceId) workspaceId!: string;
-  @Column({ type: 'text' }) dataset!: string;
-  @Column({ type: 'text' }) target!: string;
+  @Column({ type: 'text' }) person!: string;
+  @Column({ type: 'text' }) policy!: string;
+  @Column({ type: 'text' }) status!: string;
+  @Column(c.createdBy) createdBy!: string | null;
+  @Column(c.createdAt) createdAt!: Date;
+  @Column(c.updatedAt) updatedAt!: Date;
+  @Column(c.deletedAt) deletedAt!: Date | null;
+}
+
+@Entity({ name: 'mfg_master_planning' })
+export class MfgMasterPlanningRecord {
+  @PrimaryColumn('uuid') id!: string;
+  @Column(c.organizationId) organizationId!: string;
+  @Column(c.workspaceId) workspaceId!: string;
+  @Column({ type: 'text', name: 'plan_name' }) planName!: string;
+  @Column({ type: 'text' }) horizon!: string;
+  @Column({ type: 'text' }) status!: string;
+  @Column(c.createdBy) createdBy!: string | null;
+  @Column(c.createdAt) createdAt!: Date;
+  @Column(c.updatedAt) updatedAt!: Date;
+  @Column(c.deletedAt) deletedAt!: Date | null;
+}
+
+@Entity({ name: 'sls_partner_commissions' })
+export class SlsPartnerCommissionRecord {
+  @PrimaryColumn('uuid') id!: string;
+  @Column(c.organizationId) organizationId!: string;
+  @Column(c.workspaceId) workspaceId!: string;
+  @Column({ type: 'text' }) partner!: string;
+  @Column({ type: 'text' }) payout!: string;
   @Column({ type: 'text' }) status!: string;
   @Column(c.createdBy) createdBy!: string | null;
   @Column(c.createdAt) createdAt!: Date;

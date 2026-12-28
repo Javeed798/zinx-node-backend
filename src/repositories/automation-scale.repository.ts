@@ -87,51 +87,6 @@ export class AutomationScaleRepository {
     await orm().insert(AutomationRunJobRecord, row);
   }
 
-  async listJobs(
-    sql: SqlExecutor,
-    workspaceId: string,
-    query: { page?: number; pageSize?: number; status?: string } = {},
-  ) {
-    const params: unknown[] = [workspaceId];
-    let where = 'j.workspace_id = $1';
-    if (query.status && query.status !== 'all') {
-      params.push(query.status);
-      where += ` AND j.status = $${params.length}`;
-    }
-    const counted = await sql.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM automation_run_jobs j WHERE ${where}`,
-      params,
-    );
-    const limitSql = query.page ? ` LIMIT $${params.length + 1} OFFSET $${params.length + 2}` : '';
-    const listParams = query.page
-      ? [...params, query.pageSize ?? 25, ((query.page ?? 1) - 1) * (query.pageSize ?? 25)]
-      : params;
-    const items = await sql.query<RunJobRow>(
-      `SELECT j.id, j.workspace_id AS "workspaceId", j.workflow_id AS "workflowId",
-              j.execution_id AS "executionId", j.status, j.attempts, j.last_error AS "lastError",
-              j.claimed_at AS "claimedAt", j.finished_at AS "finishedAt", j.created_at AS "createdAt",
-              w.name AS "workflowName"
-         FROM automation_run_jobs j
-         JOIN automation_workflows w ON w.id = j.workflow_id
-        WHERE ${where}
-        ORDER BY j.created_at DESC${limitSql}`,
-      listParams,
-    );
-    return { items, total: counted[0]?.n ?? 0 };
-  }
-
-  async jobCounts(sql: SqlExecutor, workspaceId: string) {
-    const rows = await sql.query<{ queued: number; running: number; failed: number }>(
-      `SELECT count(*) FILTER (WHERE status = 'queued')::int AS queued,
-              count(*) FILTER (WHERE status = 'running')::int AS running,
-              count(*) FILTER (WHERE status = 'error')::int AS failed
-         FROM automation_run_jobs
-        WHERE workspace_id = $1`,
-      [workspaceId],
-    );
-    return rows[0] ?? { queued: 0, running: 0, failed: 0 };
-  }
-
   /** Claims the next queued job. SQL is used here because SKIP LOCKED has no ORM equivalent. */
   async claimNextJob(sql: SqlExecutor): Promise<RunJobRow | null> {
     const rows = await sql.query<RunJobRow>(

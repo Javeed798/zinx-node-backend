@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 describe('suite advance', () => {
-  it('runs custom fields, email log, scheduler, saved reports, forms, retainers, retention, and playbooks', async () => {
+  it('runs custom fields, email log, scheduler, and saved reports', async () => {
     const field = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/fields`, {
       name: 'Renewal owner',
       entity: 'deal',
@@ -57,41 +57,5 @@ describe('suite advance', () => {
     const published = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/saved-reports/${report.body.id}/publish`);
     expect(published.status, JSON.stringify(published.body)).toBe(200);
     expect(published.body.status).toBe('published');
-
-    const form = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/work/forms`, {
-      name: 'Desk intake',
-      fields: 'Name, request, due date',
-    });
-    expect(form.status, JSON.stringify(form.body)).toBe(201);
-    const formLive = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/work/forms/${form.body.id}/publish`);
-    expect(formLive.status, JSON.stringify(formLive.body)).toBe(200);
-    expect(formLive.body.status).toBe('published');
-
-    const retainer = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/finance/retainers`, {
-      customer: 'Contoso',
-      amount: 25000,
-    });
-    expect(retainer.status, JSON.stringify(retainer.body)).toBe(201);
-    const received = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/finance/retainers/${retainer.body.id}/receive`);
-    expect(received.status, JSON.stringify(received.body)).toBe(200);
-    expect(received.body.status).toBe('received');
-
-    const retention = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/retention`, {
-      name: 'Q4 support',
-      rate: 92,
-    });
-    expect(retention.status, JSON.stringify(retention.body)).toBe(201);
-    const closed = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/retention/${retention.body.id}/close`);
-    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
-    expect(closed.body.status).toBe('closed');
-
-    const playbook = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/playbooks`, {
-      name: 'Password reset',
-      body: 'Confirm identity, reset access, and log the ticket.',
-    });
-    expect(playbook.status, JSON.stringify(playbook.body)).toBe(201);
-    const ready = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/playbooks/${playbook.body.id}/ready`);
-    expect(ready.status, JSON.stringify(ready.body)).toBe(200);
-    expect(ready.body.status).toBe('ready');
   });
 });

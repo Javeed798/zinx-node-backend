@@ -9,21 +9,12 @@ import {
   CrmAudienceRecord,
   CrmChurnRiskRecord,
   CrmProposalRecord,
-  CrmRenewalRecord,
-  InsScorecardRecord,
-  PeoContingentWorkerRecord,
-  SvcDeviceRecord,
-  WrkBookmarkRecord,
+  CrmRenewalRecord
 } from '../persistence/suite-retain.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 
 type Actor = { userId: string };
 
-export const bookmarkBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  url: z.string().trim().min(1).max(500),
-  note: z.string().max(2000).default(''),
-});
 export const audienceBody = z.object({
   name: z.string().trim().min(1).max(160),
   kind: z.enum(['leads', 'customers', 'partners']).default('leads'),
@@ -52,24 +43,6 @@ export const churnBody = z.object({
   reason: z.string().max(2000).default(''),
   risk: z.enum(['low', 'medium', 'high']).default('medium'),
 });
-export const contingentBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  vendor: z.string().trim().min(1).max(160),
-  role: z.string().trim().min(1).max(160),
-});
-export const deviceBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  serial: z.string().trim().min(1).max(80),
-  owner: z.string().trim().min(1).max(160),
-});
-export const scorecardBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  metric: z.string().trim().min(1).max(160),
-  target: z.number().int().min(0).max(1_000_000_000).default(0),
-});
-export const scorecardRecordBody = z.object({
-  actual: z.number().int().min(0).max(1_000_000_000),
-});
 
 export class SuiteRetainService {
   constructor(private readonly orm: OrmUnitOfWork) {}
@@ -91,20 +64,6 @@ export class SuiteRetainService {
       updatedAt: new Date(),
       deletedAt: null,
     };
-  }
-
-  async listBookmarks(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(WrkBookmarkRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createBookmark(actor: Actor, workspaceId: string, body: z.infer<typeof bookmarkBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(WrkBookmarkRecord, { ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)), name: body.name, url: body.url, note: body.note });
-      await tx.em.save(row);
-      return row;
-    });
   }
 
   async listAudiences(_actor: Actor, workspaceId: string) {
@@ -239,111 +198,6 @@ export class SuiteRetainService {
       const row = await tx.em.findOne(CrmChurnRiskRecord, { where: { id: riskId, workspaceId, deletedAt: IsNull() } });
       if (!row) throw new NotFoundError('Churn risk', riskId);
       row.status = 'saved';
-      row.updatedAt = new Date();
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async listContingent(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(PeoContingentWorkerRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createContingent(actor: Actor, workspaceId: string, body: z.infer<typeof contingentBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(PeoContingentWorkerRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        vendor: body.vendor,
-        role: body.role,
-        status: 'active',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async endContingent(_actor: Actor, workspaceId: string, workerId: string) {
-    return this.orm.run(async (tx) => {
-      const row = await tx.em.findOne(PeoContingentWorkerRecord, { where: { id: workerId, workspaceId, deletedAt: IsNull() } });
-      if (!row) throw new NotFoundError('Contingent worker', workerId);
-      row.status = 'ended';
-      row.updatedAt = new Date();
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async listDevices(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(SvcDeviceRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createDevice(actor: Actor, workspaceId: string, body: z.infer<typeof deviceBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(SvcDeviceRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        serial: body.serial,
-        owner: body.owner,
-        status: 'assigned',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async retireDevice(_actor: Actor, workspaceId: string, deviceId: string) {
-    return this.orm.run(async (tx) => {
-      const row = await tx.em.findOne(SvcDeviceRecord, { where: { id: deviceId, workspaceId, deletedAt: IsNull() } });
-      if (!row) throw new NotFoundError('Device', deviceId);
-      row.status = 'retired';
-      row.updatedAt = new Date();
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async listScorecards(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(InsScorecardRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createScorecard(actor: Actor, workspaceId: string, body: z.infer<typeof scorecardBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(InsScorecardRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        metric: body.metric,
-        target: body.target,
-        actual: 0,
-        status: 'open',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async recordScorecard(_actor: Actor, workspaceId: string, scorecardId: string, actual: number) {
-    return this.orm.run(async (tx) => {
-      const row = await tx.em.findOne(InsScorecardRecord, { where: { id: scorecardId, workspaceId, deletedAt: IsNull() } });
-      if (!row) throw new NotFoundError('Scorecard', scorecardId);
-      row.actual = actual;
-      row.updatedAt = new Date();
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async closeScorecard(_actor: Actor, workspaceId: string, scorecardId: string) {
-    return this.orm.run(async (tx) => {
-      const row = await tx.em.findOne(InsScorecardRecord, { where: { id: scorecardId, workspaceId, deletedAt: IsNull() } });
-      if (!row) throw new NotFoundError('Scorecard', scorecardId);
-      row.status = 'closed';
       row.updatedAt = new Date();
       await tx.em.save(row);
       return row;

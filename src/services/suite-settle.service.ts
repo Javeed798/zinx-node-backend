@@ -7,12 +7,7 @@ import { NotFoundError } from '../errors/not-found-error.js';
 import {
   CrmCallLogRecord,
   CrmCategoryRecord,
-  CrmHelpArticleRecord,
-  CrmScoringRuleRecord,
-  FinEstimateRecord,
-  InsCohortRecord,
-  SvcBusinessHoursRecord,
-  SvcCannedReplyRecord,
+  CrmScoringRuleRecord
 } from '../persistence/suite-settle.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 
@@ -30,27 +25,6 @@ export const scoringBody = z.object({
 });
 export const categoryBody = z.object({
   name: z.string().trim().min(1).max(160),
-});
-export const helpArticleBody = z.object({
-  title: z.string().trim().min(1).max(200),
-  body: z.string().max(8000).default(''),
-});
-export const cannedBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  body: z.string().max(4000).default(''),
-});
-export const hoursBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  timezone: z.string().trim().min(1).max(80).default('Asia/Kolkata'),
-  windowText: z.string().trim().min(1).max(200),
-});
-export const estimateBody = z.object({
-  customer: z.string().trim().min(1).max(160),
-  amount: z.number().int().min(0).max(1_000_000_000).default(0),
-});
-export const cohortBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  size: z.number().int().min(0).max(1_000_000).default(0),
 });
 
 export class SuiteSettleService {
@@ -160,125 +134,5 @@ export class SuiteSettleService {
 
   async archiveCategory(_actor: Actor, workspaceId: string, id: string) {
     return this.setStatus(workspaceId, id, 'Category', CrmCategoryRecord, 'archived');
-  }
-
-  async listHelpArticles(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(CrmHelpArticleRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createHelpArticle(actor: Actor, workspaceId: string, body: z.infer<typeof helpArticleBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(CrmHelpArticleRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        title: body.title,
-        body: body.body,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async publishHelpArticle(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Help article', CrmHelpArticleRecord, 'published');
-  }
-
-  async listCanned(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(SvcCannedReplyRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createCanned(actor: Actor, workspaceId: string, body: z.infer<typeof cannedBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(SvcCannedReplyRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        body: body.body,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async readyCanned(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Canned reply', SvcCannedReplyRecord, 'ready');
-  }
-
-  async listHours(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(SvcBusinessHoursRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createHours(actor: Actor, workspaceId: string, body: z.infer<typeof hoursBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(SvcBusinessHoursRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        timezone: body.timezone,
-        windowText: body.windowText,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async activateHours(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Business hours', SvcBusinessHoursRecord, 'live');
-  }
-
-  async listEstimates(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(FinEstimateRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createEstimate(actor: Actor, workspaceId: string, body: z.infer<typeof estimateBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(FinEstimateRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        customer: body.customer,
-        amount: body.amount,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async sendEstimate(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Estimate', FinEstimateRecord, 'sent');
-  }
-
-  async acceptEstimate(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Estimate', FinEstimateRecord, 'accepted');
-  }
-
-  async listCohorts(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(InsCohortRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createCohort(actor: Actor, workspaceId: string, body: z.infer<typeof cohortBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(InsCohortRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        size: body.size,
-        status: 'open',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async closeCohort(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Cohort', InsCohortRecord, 'closed');
   }
 }

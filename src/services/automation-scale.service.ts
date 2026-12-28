@@ -191,25 +191,6 @@ export class AutomationScaleService {
     return { id: runId, status, passed, failed, results };
   }
 
-  async listJobs(
-    actor: Actor,
-    workspaceId: string,
-    query: { page?: number; pageSize?: number; status?: string } = {},
-  ) {
-    await this.guard(actor, workspaceId);
-    const [list, counts] = await this.sql.read(async (tx) => [
-      await this.repo.listJobs(tx, workspaceId, query),
-      await this.repo.jobCounts(tx, workspaceId),
-    ]);
-    return { items: list.items, total: list.total, counts };
-  }
-
-  async drain(actor: Actor, workspaceId: string) {
-    await this.guard(actor, workspaceId);
-    const ran = await this.automations.drainQueue(8);
-    return { ran };
-  }
-
   async issueWaitToken(workspaceId: string, executionId: string, nodeId: string, apiPublicOrigin: string) {
     const token = randomBytes(24).toString('base64url');
     const tokenHash = createHash('sha256').update(token).digest('hex');

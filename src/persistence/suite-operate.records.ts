@@ -101,32 +101,3 @@ export class CrmNpsRecord {
   @Column({ type: 'timestamptz', name: 'updated_at' }) updatedAt!: Date;
   @Column({ type: 'timestamptz', name: 'deleted_at', nullable: true }) deletedAt!: Date | null;
 }
-
-@Entity({ name: 'peo_background_checks' })
-export class PeoBackgroundCheckRecord {
-  @PrimaryColumn('uuid') id!: string;
-  @Column({ type: 'uuid', name: 'organization_id' }) organizationId!: string;
-  @Column({ type: 'uuid', name: 'workspace_id' }) workspaceId!: string;
-  @Column({ type: 'text' }) candidate!: string;
-  @Column({ type: 'text' }) kind!: string;
-  @Column({ type: 'text' }) status!: string;
-  @Column({ type: 'uuid', name: 'created_by', nullable: true }) createdBy!: string | null;
-  @Column({ type: 'timestamptz', name: 'created_at' }) createdAt!: Date;
-  @Column({ type: 'timestamptz', name: 'updated_at' }) updatedAt!: Date;
-  @Column({ type: 'timestamptz', name: 'deleted_at', nullable: true }) deletedAt!: Date | null;
-}
-
-@Entity({ name: 'ins_funnels' })
-export class InsFunnelRecord {
-  @PrimaryColumn('uuid') id!: string;
-  @Column({ type: 'uuid', name: 'organization_id' }) organizationId!: string;
-  @Column({ type: 'uuid', name: 'workspace_id' }) workspaceId!: string;
-  @Column({ type: 'text' }) name!: string;
-  @Column({ type: 'text' }) stages!: string;
-  @Column({ type: 'int' }) conversion!: number;
-  @Column({ type: 'text' }) status!: string;
-  @Column({ type: 'uuid', name: 'created_by', nullable: true }) createdBy!: string | null;
-  @Column({ type: 'timestamptz', name: 'created_at' }) createdAt!: Date;
-  @Column({ type: 'timestamptz', name: 'updated_at' }) updatedAt!: Date;
-  @Column({ type: 'timestamptz', name: 'deleted_at', nullable: true }) deletedAt!: Date | null;
-}

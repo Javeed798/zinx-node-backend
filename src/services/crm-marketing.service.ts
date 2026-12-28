@@ -25,26 +25,6 @@ export const emailCampaignPatch = emailCampaignBody.partial();
 export const scheduleBody = z.object({
   scheduledAt: z.string().datetime({ offset: true }),
 });
-export const journeyBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  steps: z
-    .array(
-      z.object({
-        delayDays: z.number().int().min(0).max(365).default(0),
-        subject: z.string().trim().min(1).max(200),
-        body: z.string().trim().min(1).max(20000),
-        fromName: z.string().trim().max(120).optional().nullable(),
-        branchContains: z.string().trim().max(120).optional().nullable(),
-      }),
-    )
-    .min(1)
-    .max(20),
-});
-export const journeyPatch = z.object({
-  name: z.string().trim().min(1).max(160).optional(),
-  steps: journeyBody.shape.steps.optional(),
-});
-export const enrollBody = z.object({ listId: z.string().uuid() });
 export const listQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -102,7 +82,7 @@ function skipReason(contact: ContactMail | null): string | null {
 }
 
 /**
- * Email campaigns and multi-step journeys. Sends go through the workspace mailer,
+ * Email campaigns. Sends go through the workspace mailer,
  * skip contacts who opted out, and every message carries a signed unsubscribe link.
  */
 export class CrmMarketingService {
@@ -281,164 +261,8 @@ export class CrmMarketingService {
     });
   }
 
-  async listJourneys(actor: Actor, workspaceId: string, query: z.output<typeof listQuery>) {
-    return this.sql.read(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      const params: unknown[] = [workspaceId];
-      let where = `j.workspace_id = $1 AND j.deleted_at IS NULL`;
-      if (query.status) {
-        params.push(query.status);
-        where += ` AND j.status = $${params.length}`;
-      }
-      const total = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM crm_journeys j WHERE ${where}`, params);
-      params.push(query.pageSize, (query.page - 1) * query.pageSize);
-      const items = await tx.query(
-        `SELECT ${JOURNEY_COLS}
-           FROM crm_journeys j
-          WHERE ${where}
-          ORDER BY j.updated_at DESC
-          LIMIT $${params.length - 1} OFFSET $${params.length}`,
-        params,
-      );
-      return { items, total: Number(total[0]?.n ?? 0), page: query.page, pageSize: query.pageSize };
-    });
-  }
-
-  async getJourney(actor: Actor, workspaceId: string, id: string) {
-    return this.sql.read(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      return this.journey(tx, workspaceId, id);
-    });
-  }
-
-  async createJourney(actor: Actor, workspaceId: string, body: z.output<typeof journeyBody>) {
-    const id = randomUUID();
-    await this.sql.run(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      await tx.query(
-        `INSERT INTO crm_journeys (id, workspace_id, name, created_by) VALUES ($1,$2,$3,$4)`,
-        [id, workspaceId, body.name, actor.userId],
-      );
-      await this.replaceSteps(tx, workspaceId, id, body.steps);
-    });
-    return this.getJourney(actor, workspaceId, id);
-  }
-
-  async updateJourney(actor: Actor, workspaceId: string, id: string, body: z.output<typeof journeyPatch>) {
-    await this.sql.run(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      const current = await this.journey(tx, workspaceId, id);
-      if (current.status === 'archived') throw new ConflictError('JOURNEY_ARCHIVED', 'Archived journeys cannot be edited');
-      if (body.steps && current.status !== 'draft' && current.status !== 'paused') {
-        throw new ConflictError('JOURNEY_LOCKED', 'Pause the journey before changing its steps');
-      }
-      if (body.name) {
-        await tx.query(`UPDATE crm_journeys SET name = $3, updated_at = now() WHERE workspace_id = $1 AND id = $2`, [
-          workspaceId,
-          id,
-          body.name,
-        ]);
-      }
-      if (body.steps) await this.replaceSteps(tx, workspaceId, id, body.steps);
-    });
-    return this.getJourney(actor, workspaceId, id);
-  }
-
-  async setJourneyStatus(actor: Actor, workspaceId: string, id: string, status: 'active' | 'paused' | 'archived') {
-    await this.sql.run(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      const current = await this.journey(tx, workspaceId, id);
-      if (status === 'active' && current.steps.length === 0) {
-        throw new DomainError('JOURNEY_EMPTY', 'Add at least one email step before activating');
-      }
-      if (current.status === 'archived') throw new ConflictError('JOURNEY_ARCHIVED', 'This journey is archived');
-      await tx.query(`UPDATE crm_journeys SET status = $3, updated_at = now() WHERE workspace_id = $1 AND id = $2`, [
-        workspaceId,
-        id,
-        status,
-      ]);
-      if (status !== 'active') {
-        await tx.query(
-          `UPDATE crm_journey_enrollments SET status = 'exited', updated_at = now()
-            WHERE journey_id = $1 AND status = 'active' AND $2 = 'archived'`,
-          [id, status],
-        );
-      }
-    });
-    if (status === 'active') await this.flushJourneys();
-    return this.getJourney(actor, workspaceId, id);
-  }
-
-  async enrollJourney(actor: Actor, workspaceId: string, id: string, listId: string) {
-    let added = 0;
-    let skipped = 0;
-    await this.sql.run(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      const journey = await this.journey(tx, workspaceId, id);
-      if (journey.status !== 'active') throw new ConflictError('JOURNEY_INACTIVE', 'Activate the journey before enrolling contacts');
-      const first = journey.steps[0];
-      if (!first) throw new DomainError('JOURNEY_EMPTY', 'This journey has no steps');
-      const contacts = await this.audience(tx, workspaceId, listId);
-      for (const contact of contacts) {
-        const reason = skipReason(contact);
-        if (reason) {
-          skipped += 1;
-          continue;
-        }
-        const existing = await tx.query<{ status: string }>(
-          `SELECT status FROM crm_journey_enrollments WHERE journey_id = $1 AND contact_id = $2`,
-          [id, contact.id],
-        );
-        if (existing[0]?.status === 'active' || existing[0]?.status === 'completed') {
-          skipped += 1;
-          continue;
-        }
-        const next = new Date(Date.now() + first.delayDays * 86_400_000).toISOString();
-        if (existing[0]) {
-          await tx.query(
-            `UPDATE crm_journey_enrollments
-                SET status = 'active', step_index = 0, next_send_at = $3, enrolled_at = now(), updated_at = now()
-              WHERE journey_id = $1 AND contact_id = $2`,
-            [id, contact.id, next],
-          );
-        } else {
-          await tx.query(
-            `INSERT INTO crm_journey_enrollments (id, workspace_id, journey_id, contact_id, next_send_at)
-             VALUES ($1,$2,$3,$4,$5)`,
-            [randomUUID(), workspaceId, id, contact.id, next],
-          );
-        }
-        added += 1;
-      }
-    });
-    await this.flushJourneys();
-    return { added, skipped, journey: await this.getJourney(actor, workspaceId, id) };
-  }
-
-  async listEnrollments(actor: Actor, workspaceId: string, id: string, query: z.output<typeof listQuery>) {
-    return this.sql.read(async (tx) => {
-      await this.requireMember(tx, actor, workspaceId);
-      await this.journey(tx, workspaceId, id);
-      const total = await tx.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM crm_journey_enrollments WHERE workspace_id = $1 AND journey_id = $2`,
-        [workspaceId, id],
-      );
-      const items = await tx.query(
-        `SELECT e.id, e.contact_id AS "contactId", e.status, e.step_index AS "stepIndex", e.next_send_at AS "nextSendAt",
-                e.enrolled_at AS "enrolledAt", c.first_name AS "firstName", c.last_name AS "lastName", c.email
-           FROM crm_journey_enrollments e
-           JOIN crm_contacts c ON c.id = e.contact_id
-          WHERE e.workspace_id = $1 AND e.journey_id = $2
-          ORDER BY e.enrolled_at DESC
-          LIMIT $3 OFFSET $4`,
-        [workspaceId, id, query.pageSize, (query.page - 1) * query.pageSize],
-      );
-      return { items, total: Number(total[0]?.n ?? 0), page: query.page, pageSize: query.pageSize };
-    });
-  }
-
-  /** Sends due campaign mail and journey steps. Safe to call from the scheduler and from tests via dispatch. */
-  async tick(): Promise<{ campaigns: number; journeys: number }> {
+  /** Sends due campaign mail. Safe to call from the scheduler and from tests via dispatch. */
+  async tick(): Promise<{ campaigns: number }> {
     const due = await this.sql.read((tx) =>
       tx.query<{ id: string }>(
         `SELECT id FROM crm_email_campaigns
@@ -461,8 +285,7 @@ export class CrmMarketingService {
       });
       await this.flushCampaign(row.id);
     }
-    const journeys = await this.flushJourneys();
-    return { campaigns: due.length, journeys };
+    return { campaigns: due.length };
   }
 
   async dispatch(actor: Actor, workspaceId: string) {
@@ -506,11 +329,6 @@ export class CrmMarketingService {
       await tx.query(
         `UPDATE crm_email_campaign_recipients SET status = 'unsubscribed', skip_reason = 'opted_out', updated_at = now()
           WHERE contact_id = $1 AND status IN ('queued','sending')`,
-        [contactId],
-      );
-      await tx.query(
-        `UPDATE crm_journey_enrollments SET status = 'unsubscribed', next_send_at = NULL, updated_at = now()
-          WHERE contact_id = $1 AND status = 'active'`,
         [contactId],
       );
     });
@@ -643,194 +461,6 @@ export class CrmMarketingService {
     }
   }
 
-  private async flushJourneys(): Promise<number> {
-    let sent = 0;
-    for (;;) {
-      const due = await this.sql.run((tx) =>
-        tx.query<{
-          id: string;
-          workspaceId: string;
-          journeyId: string;
-          contactId: string;
-          stepIndex: number;
-        }>(
-          `UPDATE crm_journey_enrollments
-              SET next_send_at = now() + interval '10 minutes', updated_at = now()
-            WHERE id IN (
-              SELECT e.id
-                FROM crm_journey_enrollments e
-                JOIN crm_journeys j ON j.id = e.journey_id
-               WHERE e.status = 'active' AND e.next_send_at <= now()
-                 AND j.status = 'active' AND j.deleted_at IS NULL
-               ORDER BY e.next_send_at
-               LIMIT $1
-               FOR UPDATE OF e SKIP LOCKED
-            )
-            RETURNING id, workspace_id AS "workspaceId", journey_id AS "journeyId",
-                      contact_id AS "contactId", step_index AS "stepIndex"`,
-          [SEND_BATCH],
-        ),
-      );
-      if (due.length === 0) break;
-      for (const enrollment of due) {
-        const outcome = await this.deliverJourneyStep(enrollment);
-        if (outcome) sent += 1;
-      }
-      if (due.length < SEND_BATCH) break;
-    }
-    return sent;
-  }
-
-  private async deliverJourneyStep(enrollment: {
-    id: string;
-    workspaceId: string;
-    journeyId: string;
-    contactId: string;
-    stepIndex: number;
-  }): Promise<boolean> {
-    const step = await this.sql.read((tx) =>
-      tx.query<{ id: string; subject: string; body: string; fromName: string | null; delayDays: number; branchContains: string | null }>(
-        `SELECT id, subject, body, from_name AS "fromName", delay_days AS "delayDays", branch_contains AS "branchContains"
-           FROM crm_journey_steps WHERE journey_id = $1 AND position = $2`,
-        [enrollment.journeyId, enrollment.stepIndex],
-      ),
-    );
-    const current = step[0];
-    if (!current) {
-      await this.sql.run((tx) =>
-        tx.query(
-          `UPDATE crm_journey_enrollments SET status = 'completed', next_send_at = NULL, updated_at = now() WHERE id = $1 AND status = 'active'`,
-          [enrollment.id],
-        ),
-      );
-      return false;
-    }
-    const already = await this.sql.read((tx) =>
-      tx.query<{ status: string }>(`SELECT status FROM crm_journey_sends WHERE enrollment_id = $1 AND step_id = $2`, [
-        enrollment.id,
-        current.id,
-      ]),
-    );
-    if (already[0]?.status === 'sent' || already[0]?.status === 'skipped' || already[0]?.status === 'unsubscribed') {
-      await this.advanceEnrollment(enrollment, current.id);
-      return false;
-    }
-    if (already[0]?.status === 'failed') {
-      await this.sql.run((tx) =>
-        tx.query(`DELETE FROM crm_journey_sends WHERE enrollment_id = $1 AND step_id = $2 AND status = 'failed'`, [
-          enrollment.id,
-          current.id,
-        ]),
-      );
-    }
-    const contact = await this.loadContact(enrollment.contactId);
-    const branch = current.branchContains?.trim().toLowerCase();
-    if (branch && contact) {
-      const haystack = `${contact.email ?? ''} ${contact.companyName ?? ''}`.toLowerCase();
-      if (!haystack.includes(branch)) {
-        await this.sql.run((tx) =>
-          tx.query(
-            `INSERT INTO crm_journey_sends (id, workspace_id, enrollment_id, step_id, contact_id, email, status)
-             VALUES ($1,$2,$3,$4,$5,$6,'skipped')
-             ON CONFLICT (enrollment_id, step_id) DO NOTHING`,
-            [randomUUID(), enrollment.workspaceId, enrollment.id, current.id, enrollment.contactId, contact.email ?? ''],
-          ),
-        );
-        await this.advanceEnrollment(enrollment, current.id);
-        return false;
-      }
-    }
-    const reason = skipReason(contact);
-    if (reason || !contact) {
-      await this.sql.run(async (tx) => {
-        await tx.query(
-          `INSERT INTO crm_journey_sends (id, workspace_id, enrollment_id, step_id, contact_id, email, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
-           ON CONFLICT (enrollment_id, step_id) DO NOTHING`,
-          [
-            randomUUID(),
-            enrollment.workspaceId,
-            enrollment.id,
-            current.id,
-            enrollment.contactId,
-            contact?.email ?? '',
-            reason === 'opted_out' ? 'unsubscribed' : 'skipped',
-          ],
-        );
-        await tx.query(
-          `UPDATE crm_journey_enrollments
-              SET status = $2, next_send_at = NULL, updated_at = now()
-            WHERE id = $1 AND status = 'active'`,
-          [enrollment.id, reason === 'opted_out' ? 'unsubscribed' : 'exited'],
-        );
-      });
-      return false;
-    }
-    try {
-      await this.mailer.send(this.message(contact, current.subject, current.body, current.fromName));
-      await this.sql.run((tx) =>
-        tx.query(
-          `INSERT INTO crm_journey_sends (id, workspace_id, enrollment_id, step_id, contact_id, email, status, sent_at)
-           VALUES ($1,$2,$3,$4,$5,$6,'sent',now())
-           ON CONFLICT (enrollment_id, step_id) DO NOTHING`,
-          [randomUUID(), enrollment.workspaceId, enrollment.id, current.id, contact.id, contact.email],
-        ),
-      );
-      await this.advanceEnrollment(enrollment, current.id);
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message.slice(0, 500) : 'Send failed';
-      await this.sql.run((tx) =>
-        tx.query(
-          `INSERT INTO crm_journey_sends (id, workspace_id, enrollment_id, step_id, contact_id, email, status, error)
-           VALUES ($1,$2,$3,$4,$5,$6,'failed',$7)
-           ON CONFLICT (enrollment_id, step_id) DO UPDATE SET status = 'failed', error = EXCLUDED.error`,
-          [randomUUID(), enrollment.workspaceId, enrollment.id, current.id, contact.id, contact.email, message],
-        ),
-      );
-      await this.sql.run((tx) =>
-        tx.query(
-          `UPDATE crm_journey_enrollments SET next_send_at = now() + interval '15 minutes', updated_at = now()
-            WHERE id = $1 AND status = 'active'`,
-          [enrollment.id],
-        ),
-      );
-      return false;
-    }
-  }
-
-  private async advanceEnrollment(
-    enrollment: { id: string; journeyId: string; stepIndex: number },
-    _stepId: string,
-  ) {
-    const next = await this.sql.read((tx) =>
-      tx.query<{ delayDays: number }>(
-        `SELECT delay_days AS "delayDays" FROM crm_journey_steps WHERE journey_id = $1 AND position = $2`,
-        [enrollment.journeyId, enrollment.stepIndex + 1],
-      ),
-    );
-    if (!next[0]) {
-      await this.sql.run((tx) =>
-        tx.query(
-          `UPDATE crm_journey_enrollments
-              SET status = 'completed', step_index = step_index + 1, next_send_at = NULL, updated_at = now()
-            WHERE id = $1 AND status = 'active'`,
-          [enrollment.id],
-        ),
-      );
-      return;
-    }
-    const when = new Date(Date.now() + next[0].delayDays * 86_400_000).toISOString();
-    await this.sql.run((tx) =>
-      tx.query(
-        `UPDATE crm_journey_enrollments
-            SET step_index = step_index + 1, next_send_at = $2, updated_at = now()
-          WHERE id = $1 AND status = 'active'`,
-        [enrollment.id, when],
-      ),
-    );
-  }
-
   private message(contact: ContactMail, subject: string, body: string, fromName: string | null) {
     const unsub = `${this.frontendUrl}/unsubscribe/${this.signer.sign(UNSUB_PURPOSE, contact.id)}`;
     const textBody = fill(body, contact, false);
@@ -933,47 +563,6 @@ export class CrmMarketingService {
     return rows[0];
   }
 
-  private async journey(tx: SqlExecutor, workspaceId: string, id: string) {
-    const rows = await tx.query<JourneyRow>(
-      `SELECT ${JOURNEY_COLS} FROM crm_journeys j WHERE j.workspace_id = $1 AND j.id = $2 AND j.deleted_at IS NULL`,
-      [workspaceId, id],
-    );
-    const journey = rows[0];
-    if (!journey) throw new NotFoundError('Journey', id);
-    const steps = await tx.query<JourneyStepRow>(
-      `SELECT id, position, delay_days AS "delayDays", subject, body, from_name AS "fromName",
-              branch_contains AS "branchContains"
-         FROM crm_journey_steps WHERE journey_id = $1 ORDER BY position`,
-      [id],
-    );
-    return { ...journey, steps };
-  }
-
-  private async replaceSteps(
-    tx: SqlExecutor,
-    workspaceId: string,
-    journeyId: string,
-    steps: z.output<typeof journeyBody>['steps'],
-  ) {
-    const used = await tx.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM crm_journey_sends s
-         JOIN crm_journey_steps st ON st.id = s.step_id
-        WHERE st.journey_id = $1`,
-      [journeyId],
-    );
-    if (Number(used[0]?.n ?? 0) > 0) {
-      throw new ConflictError('JOURNEY_STARTED', 'Steps cannot be replaced after mail has been sent');
-    }
-    await tx.query(`DELETE FROM crm_journey_steps WHERE journey_id = $1`, [journeyId]);
-    for (const [index, step] of steps.entries()) {
-      await tx.query(
-        `INSERT INTO crm_journey_steps (id, workspace_id, journey_id, position, delay_days, subject, body, from_name, branch_contains)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [randomUUID(), workspaceId, journeyId, index, step.delayDays, step.subject, step.body, step.fromName ?? null, step.branchContains ?? null],
-      );
-    }
-  }
-
   private async refreshCounts(tx: SqlExecutor, campaignId: string) {
     await tx.query(
       `UPDATE crm_email_campaigns SET
@@ -1030,39 +619,11 @@ type CampaignRow = {
   updatedAt: string;
 };
 
-type JourneyRow = {
-  id: string;
-  name: string;
-  status: string;
-  stepCount: number;
-  activeCount: number;
-  completedCount: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-type JourneyStepRow = {
-  id: string;
-  position: number;
-  delayDays: number;
-  subject: string;
-  body: string;
-  fromName: string | null;
-  branchContains: string | null;
-};
-
 const CAMPAIGN_COLS = `
   c.id, c.name, c.subject, c.body, c.from_name AS "fromName", c.list_id AS "listId", l.name AS "listName",
   c.status, c.scheduled_at AS "scheduledAt", c.sent_at AS "sentAt",
   c.queued_count AS "queuedCount", c.sent_count AS "sentCount", c.skipped_count AS "skippedCount",
   c.failed_count AS "failedCount", c.created_at AS "createdAt", c.updated_at AS "updatedAt"`;
-
-const JOURNEY_COLS = `
-  j.id, j.name, j.status,
-  (SELECT count(*)::int FROM crm_journey_steps s WHERE s.journey_id = j.id) AS "stepCount",
-  (SELECT count(*)::int FROM crm_journey_enrollments e WHERE e.journey_id = j.id AND e.status = 'active') AS "activeCount",
-  (SELECT count(*)::int FROM crm_journey_enrollments e WHERE e.journey_id = j.id AND e.status = 'completed') AS "completedCount",
-  j.created_at AS "createdAt", j.updated_at AS "updatedAt"`;
 
 function maskEmail(email: string | null): string {
   if (!email) return '';

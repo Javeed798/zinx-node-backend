@@ -108,42 +108,15 @@ import { CrmController } from '../controllers/crm.controller.js';
 import { CrmContactService } from '../services/crm-contact.service.js';
 import { CrmService } from '../services/crm.service.js';
 import { CrmSalesController } from '../controllers/crm-sales.controller.js';
-import { CrmAssistantService } from '../services/crm-assistant.service.js';
 import { CrmSalesService } from '../services/crm-sales.service.js';
 import { createCrmMarketingRouters } from './crm-marketing.js';
 import { createGrowthRouters } from './growth.js';
 import { createSuiteChannelRouters } from './suite-channels.js';
-import { createSuitePlatformRouters } from './suite-platform.js';
-import { createSuiteGrowthRouters } from './suite-growth.js';
-import { createSuiteOfficeRouters } from './suite-office.js';
-import { createSuiteReachRouters } from './suite-reach.js';
-import { createSuiteStudioRouters } from './suite-studio.js';
 import { createSuiteRetainRouters } from './suite-retain.js';
 import { createSuiteOperateRouters } from './suite-operate.js';
 import { createSuiteSettleRouters } from './suite-settle.js';
 import { createSuiteAdvanceRouters } from './suite-advance.js';
 import { createSuiteUnifyRouters } from './suite-unify.js';
-import { createSuiteExtendRouters } from './suite-extend.js';
-import { createSuiteScaleRouters } from './suite-scale.js';
-import { createSuitePulseRouters } from './suite-pulse.js';
-import { createSuiteRelayRouters } from './suite-relay.js';
-import { createSuiteHarborRouters } from './suite-harbor.js';
-import { createSuiteBeaconRouters } from './suite-beacon.js';
-import { createSuiteRidgeRouters } from './suite-ridge.js';
-import { createSuiteValeRouters } from './suite-vale.js';
-import { createSuiteMoorRouters } from './suite-moor.js';
-import { createSuiteCoveRouters } from './suite-cove.js';
-import { createSuiteDuneRouters } from './suite-dune.js';
-import { createSuiteCrestRouters } from './suite-crest.js';
-import { createSuiteFjordRouters } from './suite-fjord.js';
-import { createSuiteGlacierRouters } from './suite-glacier.js';
-import { createSuiteMarshRouters } from './suite-marsh.js';
-import { createSuiteDeltaRouters } from './suite-delta.js';
-import { createSuiteMesaRouters } from './suite-mesa.js';
-import { createSuiteCanyonRouters } from './suite-canyon.js';
-import { createSuiteBluffRouters } from './suite-bluff.js';
-import { createSuiteCliffRouters } from './suite-cliff.js';
-import { createSuiteShoalRouters } from './suite-shoal.js';
 import { CrmMarketingScheduler } from '../services/crm-marketing-scheduler.js';
 import { CrmMarketingService } from '../services/crm-marketing.service.js';
 import { CalendarController } from '../controllers/calendar.controller.js';
@@ -534,9 +507,6 @@ export class CompositionRoot {
       logger,
       requireProduct: requireWorkspaceProduct,
       redisUrl: config.redisUrl,
-      mailer,
-      frontendUrl: config.frontendUrl,
-      channelSecret: `${config.authOtpPepper}:service-channels`,
     });
     const suite = createSuiteExpansionModule({
       sql: platform.sql,
@@ -600,42 +570,6 @@ export class CompositionRoot {
       permit,
       requireProduct: requireWorkspaceProduct,
     }).mounts;
-    const suitePlatformMounts = createSuitePlatformRouters({
-      orm: dataSource,
-      logger,
-      secretKey: `${config.authOtpPepper}:vault`,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteGrowthMounts = createSuiteGrowthRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteOfficeMounts = createSuiteOfficeRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteReachMounts = createSuiteReachRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteStudioMounts = createSuiteStudioRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
     const suiteRetainMounts = createSuiteRetainRouters({
       orm: dataSource,
       logger,
@@ -665,153 +599,6 @@ export class CompositionRoot {
       requireProduct: requireWorkspaceProduct,
     }).mounts;
     const suiteUnifyMounts = createSuiteUnifyRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteExtendMounts = createSuiteExtendRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteScaleMounts = createSuiteScaleRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suitePulseMounts = createSuitePulseRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteRelayMounts = createSuiteRelayRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteHarborMounts = createSuiteHarborRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteBeaconMounts = createSuiteBeaconRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteRidgeMounts = createSuiteRidgeRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteValeMounts = createSuiteValeRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteMoorMounts = createSuiteMoorRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteCoveMounts = createSuiteCoveRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteDuneMounts = createSuiteDuneRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteCrestMounts = createSuiteCrestRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteFjordMounts = createSuiteFjordRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteGlacierMounts = createSuiteGlacierRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteMarshMounts = createSuiteMarshRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteDeltaMounts = createSuiteDeltaRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteMesaMounts = createSuiteMesaRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteCanyonMounts = createSuiteCanyonRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteBluffMounts = createSuiteBluffRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteCliffMounts = createSuiteCliffRouters({
-      orm: dataSource,
-      logger,
-      requireAuth,
-      permit,
-      requireProduct: requireWorkspaceProduct,
-    }).mounts;
-    const suiteShoalMounts = createSuiteShoalRouters({
       orm: dataSource,
       logger,
       requireAuth,
@@ -918,7 +705,7 @@ export class CompositionRoot {
       new CalendarRoutes(new CalendarController(new CalendarService(platform.sql)), requireAuth, permit),
       new CrmRoutes(
         new CrmController(new CrmService(platform.sql), new CrmContactService(platform.sql), automationService),
-        new CrmSalesController(new CrmSalesService(platform.sql), new CrmAssistantService(platform.sql)),
+        new CrmSalesController(new CrmSalesService(platform.sql)),
         requireAuth,
         permit,
       ),
@@ -971,37 +758,11 @@ export class CompositionRoot {
         ...dealDesk.mounts,
         ...workCapability.mounts,
         ...suiteChannelMounts,
-        ...suitePlatformMounts,
-        ...suiteGrowthMounts,
-        ...suiteOfficeMounts,
-        ...suiteReachMounts,
-        ...suiteStudioMounts,
         ...suiteRetainMounts,
         ...suiteOperateMounts,
         ...suiteSettleMounts,
         ...suiteAdvanceMounts,
         ...suiteUnifyMounts,
-        ...suiteExtendMounts,
-        ...suiteScaleMounts,
-        ...suitePulseMounts,
-        ...suiteRelayMounts,
-        ...suiteHarborMounts,
-        ...suiteBeaconMounts,
-        ...suiteRidgeMounts,
-        ...suiteValeMounts,
-        ...suiteMoorMounts,
-        ...suiteCoveMounts,
-        ...suiteDuneMounts,
-        ...suiteCrestMounts,
-        ...suiteFjordMounts,
-        ...suiteGlacierMounts,
-        ...suiteMarshMounts,
-        ...suiteDeltaMounts,
-        ...suiteMesaMounts,
-        ...suiteCanyonMounts,
-        ...suiteBluffMounts,
-        ...suiteCliffMounts,
-        ...suiteShoalMounts,
         ...marketingMounts,
         ...growthMounts,
       ],

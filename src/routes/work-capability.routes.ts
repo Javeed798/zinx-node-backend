@@ -125,8 +125,6 @@ export class WorkCapabilityRoutes {
     this.router.post('/gates', write, controller.createGate);
     this.router.patch('/gates/:gateId', update, controller.decideGate);
 
-    this.router.get('/my', read, controller.myWork);
-    this.router.get('/approvals', read, controller.approvals);
     this.router.get('/risks', read, controller.riskMatrix);
     this.router.get('/benefits', read, controller.listBenefits);
     this.router.post('/benefits', write, controller.createBenefit);
@@ -134,29 +132,12 @@ export class WorkCapabilityRoutes {
     this.router.delete('/benefits/:benefitId', update, controller.deleteBenefit);
     this.router.get('/projects/:projectId/closeout', read, controller.getCloseout);
     this.router.put('/projects/:projectId/closeout', update, controller.saveCloseout);
-    this.router.post('/watchlist', update, controller.toggleWatchlist);
-    this.router.get('/scores', read, controller.listScores);
-    this.router.put('/scores', update, controller.saveScore);
-    this.router.get('/deps', read, controller.listDeps);
-    this.router.post('/deps', write, controller.createDep);
-    this.router.patch('/deps/:depId', update, controller.clearDep);
-    this.router.get('/holidays', read, controller.listHolidays);
-    this.router.post('/holidays', write, controller.createHoliday);
-    this.router.delete('/holidays/:holidayId', update, controller.deleteHoliday);
-    this.router.get('/digest', read, controller.digest);
 
     this.router.get('/people', read, controller.people);
     this.router.get('/lookahead', read, controller.lookahead);
-    this.router.get('/flow', read, controller.flow);
-    this.router.get('/aging', read, controller.aging);
-    this.router.get('/sla', read, controller.getSla);
-    this.router.put('/sla', update, controller.saveSla);
     this.router.get('/freezes', read, controller.listFreezes);
     this.router.post('/freezes', write, controller.createFreeze);
     this.router.delete('/freezes/:freezeId', update, controller.deleteFreeze);
-    this.router.get('/escalations', read, controller.listEscalations);
-    this.router.post('/escalations', write, controller.createEscalation);
-    this.router.patch('/escalations/:escalationId', update, controller.updateEscalation);
     this.router.get('/projects/:projectId/cutover', read, controller.getCutover);
     this.router.put('/projects/:projectId/cutover', update, controller.saveCutover);
     this.router.post('/projects/:projectId/cutover/steps', write, controller.addCutoverStep);

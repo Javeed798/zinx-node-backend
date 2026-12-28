@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 describe('suite settle', () => {
-  it('runs call logs, scoring, categories, help, canned replies, hours, estimates, and cohorts', async () => {
+  it('runs call logs, scoring, and categories', async () => {
     const call = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/call-logs`, {
       contact: 'Northwind',
       direction: 'outbound',
@@ -45,54 +45,5 @@ describe('suite settle', () => {
     const archived = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/categories/${category.body.id}/archive`);
     expect(archived.status, JSON.stringify(archived.body)).toBe(200);
     expect(archived.body.status).toBe('archived');
-
-    const article = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/help-articles`, {
-      title: 'How renewals work',
-      body: 'Confirm the annual support plan before the due date.',
-    });
-    expect(article.status, JSON.stringify(article.body)).toBe(201);
-    const published = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/help-articles/${article.body.id}/publish`);
-    expect(published.status, JSON.stringify(published.body)).toBe(200);
-    expect(published.body.status).toBe('published');
-
-    const canned = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/canned`, {
-      name: 'Ticket received',
-      body: 'We received your request and will reply shortly.',
-    });
-    expect(canned.status, JSON.stringify(canned.body)).toBe(201);
-    const ready = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/canned/${canned.body.id}/ready`);
-    expect(ready.status, JSON.stringify(ready.body)).toBe(200);
-    expect(ready.body.status).toBe('ready');
-
-    const hours = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/hours`, {
-      name: 'India desk',
-      timezone: 'Asia/Kolkata',
-      windowText: 'Mon-Fri 09:00-18:00',
-    });
-    expect(hours.status, JSON.stringify(hours.body)).toBe(201);
-    const hoursLive = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/hours/${hours.body.id}/activate`);
-    expect(hoursLive.status, JSON.stringify(hoursLive.body)).toBe(200);
-    expect(hoursLive.body.status).toBe('live');
-
-    const estimate = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/finance/estimates`, {
-      customer: 'Contoso',
-      amount: 54000,
-    });
-    expect(estimate.status, JSON.stringify(estimate.body)).toBe(201);
-    const sent = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/finance/estimates/${estimate.body.id}/send`);
-    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
-    expect(sent.body.status).toBe('sent');
-    const accepted = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/finance/estimates/${estimate.body.id}/accept`);
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-    expect(accepted.body.status).toBe('accepted');
-
-    const cohort = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/cohorts`, {
-      name: 'Q4 buyers',
-      size: 36,
-    });
-    expect(cohort.status, JSON.stringify(cohort.body)).toBe(201);
-    const closed = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/cohorts/${cohort.body.id}/close`);
-    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
-    expect(closed.body.status).toBe('closed');
   });
 });

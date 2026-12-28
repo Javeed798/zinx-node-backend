@@ -32,14 +32,6 @@ export const FINANCE_SLUGS = {
   leases: 'finance.leases',
   provisions: 'finance.provisions',
   icMatch: 'finance.ic-match',
-  cashApplication: 'finance.cash-application',
-  withholding: 'finance.withholding',
-  deferredTax: 'finance.deferred-tax',
-  books: 'finance.secondary-books',
-  icNetting: 'finance.ic-netting',
-  closePack: 'finance.close-pack',
-  fxExposure: 'finance.fx-exposure',
-  paymentRuns: 'finance.payment-runs',
 } as const;
 
 export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';

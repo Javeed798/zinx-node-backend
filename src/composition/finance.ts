@@ -44,10 +44,6 @@ import {
   leaseBody, leaseRunBody, provisionBody, recOpenBody, recPrepareBody, reportBody, scheduleBody, scheduleRunBody,
   taxCodeBody, taxNexusBody, taxReturnBody, taxSettingsPatch, yearEndBody,
 } from '../finance/services/control.service.js';
-import {
-  AdvancedFinanceService, bookAdjustmentBody, bookQuery, cashApplyBody, cashReceiptBody, closePackQuery,
-  deferredTaxBody, icNettingBody, withholdingBody,
-} from '../finance/services/advanced.service.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { AccessLevel } from '../rbac/access-level.js';
 import type { PermissionService } from '../rbac/permission-service.js';
@@ -355,26 +351,6 @@ export function createFinanceModule(deps: FinanceDeps): FinanceModule {
     r.get('/ic-matches', gate(F.icMatch, R), async (req, res) => res.json(await control.icMatches(actor(req), ws(req), req.query)));
     r.post('/ic-matches', gate(F.icMatch, U), async (req, res) => res.status(201).json(await control.matchIc(actor(req), ws(req), parse(icMatchBody, req.body))));
     r.get('/budget-control', gate(F.planning, R), async (req, res) => res.json(await control.budgetControl(actor(req), ws(req), req.query)));
-
-    const advanced = new AdvancedFinanceService(new OrmUnitOfWork(deps.orm, deps.logger), access);
-    r.get('/cash-application', gate(F.cashApplication, R), async (req, res) => res.json(await advanced.cashApplication(actor(req), ws(req))));
-    r.post('/cash-receipts', gate(F.cashApplication, W), async (req, res) => res.status(201).json(await advanced.createReceipt(actor(req), ws(req), parse(cashReceiptBody, req.body))));
-    r.post('/cash-receipts/:id/apply', gate(F.cashApplication, U), async (req, res) => res.json(await advanced.applyReceipt(actor(req), ws(req), id(req), parse(cashApplyBody, req.body))));
-    r.get('/withholding/preview', gate(F.withholding, R), async (req, res) => res.json(await advanced.withholdingPreview(actor(req), ws(req), parse(withholdingBody, req.query))));
-    r.get('/withholding', gate(F.withholding, R), async (req, res) => res.json(await advanced.withholdingRuns(actor(req), ws(req))));
-    r.post('/withholding', gate(F.withholding, U), async (req, res) => res.status(201).json(await advanced.postWithholding(actor(req), ws(req), parse(withholdingBody, req.body ?? {}))));
-    r.get('/deferred-tax/preview', gate(F.deferredTax, R), async (req, res) => res.json(await advanced.deferredTaxPreview(actor(req), ws(req), parse(deferredTaxBody, req.query))));
-    r.get('/deferred-tax', gate(F.deferredTax, R), async (req, res) => res.json(await advanced.deferredTaxRuns(actor(req), ws(req))));
-    r.post('/deferred-tax', gate(F.deferredTax, U), async (req, res) => res.status(201).json(await advanced.postDeferredTax(actor(req), ws(req), parse(deferredTaxBody, req.body ?? {}))));
-    r.get('/books', gate(F.books, R), async (req, res) => res.json(await advanced.books(actor(req), ws(req))));
-    r.get('/books/:id/trial-balance', gate(F.books, R), async (req, res) => res.json(await advanced.bookTrialBalance(actor(req), ws(req), id(req), parse(bookQuery, req.query))));
-    r.post('/books/:id/adjustments', gate(F.books, W), async (req, res) => res.status(201).json(await advanced.addBookAdjustment(actor(req), ws(req), id(req), parse(bookAdjustmentBody, req.body))));
-    r.get('/ic-netting', gate(F.icNetting, R), async (req, res) => res.json(await advanced.icNettingPreview(actor(req), ws(req))));
-    r.post('/ic-netting', gate(F.icNetting, W), async (req, res) => res.status(201).json(await advanced.proposeNetting(actor(req), ws(req), parse(icNettingBody, req.body))));
-    r.post('/ic-netting/:id/settle', gate(F.icNetting, U), async (req, res) => res.json(await advanced.settleNetting(actor(req), ws(req), id(req))));
-    r.get('/close-pack', gate(F.closePack, R), async (req, res) => res.json(await advanced.closePack(actor(req), ws(req), parse(closePackQuery, req.query))));
-    r.get('/fx-exposure', gate(F.fxExposure, R), async (req, res) => res.json(await advanced.fxExposure(actor(req), ws(req))));
-    r.get('/payment-runs', gate(F.paymentRuns, R), async (req, res) => res.json(await advanced.paymentRuns(actor(req), ws(req))));
   }
 
   let timer: NodeJS.Timeout | null = null;

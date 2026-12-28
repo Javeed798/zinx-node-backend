@@ -176,8 +176,6 @@ export class AutomationRoutes {
       this.router.post('/evaluations/:datasetId/cases', workflowsWrite, scale.addCase);
       this.router.delete('/evaluations/:datasetId/cases/:caseId', workflowsUpdate, scale.deleteCase);
       this.router.post('/evaluations/:datasetId/run', workflowsUpdate, scale.runDataset);
-      this.router.get('/queue', executionsRead, scale.jobs);
-      this.router.post('/queue/drain', executionsUpdate, scale.drain);
     }
   }
 }

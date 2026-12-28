@@ -36,8 +36,7 @@ import {
   proofBody,
 } from '../sales/services/desk.service.js';
 import {
-  SalesCommercialService, accrueBody, customerItemBody, earlyPayBody, explodeBody, kitBody, orderIncotermBody,
-  orderShipToBody, orderSurchargeBody, rebateBody, reorderBody, reorderDecision, shipToBody, statementQuery as commercialStatementQuery, surchargeBody,
+  SalesCommercialService, earlyPayBody, orderIncotermBody, reorderBody, reorderDecision
 } from '../sales/services/commercial.service.js';
 import { SalesStock } from '../sales/stock.js';
 import type { PurchaseOrderService } from '../supply/services/po.service.js';
@@ -361,29 +360,9 @@ export function createSalesModule(deps: SalesDeps): SalesModule {
     r.get('/reorders', gate(S.portal, R), async (req, res) => res.json(await commercial.reorders(actor(req), ws(req))));
     r.post('/reorders/:id/decision', gate(S.orders, W), async (req, res) =>
       res.json(await commercial.decideReorder(actor(req), ws(req), id(req), parse(reorderDecision, req.body).accept)));
-    r.get('/ship-tos', gate(S.shipTos, R), async (req, res) => res.json(await commercial.shipTos(actor(req), ws(req), typeof req.query.companyId === 'string' ? req.query.companyId : undefined)));
-    r.post('/ship-tos', gate(S.shipTos, W), async (req, res) => res.status(201).json(await commercial.createShipTo(actor(req), ws(req), parse(shipToBody, req.body))));
-    r.put('/orders/:id/ship-to', gate(S.orders, W), async (req, res) =>
-      res.json(await commercial.setOrderShipTo(actor(req), ws(req), id(req), parse(orderShipToBody, req.body).shipToId)));
-    r.get('/customer-items', gate(S.customerItems, R), async (req, res) => res.json(await commercial.customerItems(actor(req), ws(req))));
-    r.post('/customer-items', gate(S.customerItems, W), async (req, res) => res.status(201).json(await commercial.saveCustomerItem(actor(req), ws(req), parse(customerItemBody, req.body))));
-    r.get('/kits', gate(S.kits, R), async (req, res) => res.json(await commercial.kits(actor(req), ws(req))));
-    r.post('/kits', gate(S.kits, W), async (req, res) => res.status(201).json(await commercial.createKit(actor(req), ws(req), parse(kitBody, req.body))));
-    r.post('/orders/:id/kit', gate(S.orders, W), async (req, res) =>
-      res.json(await commercial.explodeKit(actor(req), ws(req), id(req), parse(explodeBody, req.body))));
-    r.get('/surcharges', gate(S.surcharges, R), async (req, res) => res.json(await commercial.surcharges(actor(req), ws(req))));
-    r.post('/surcharges', gate(S.surcharges, U), async (req, res) => res.status(201).json(await commercial.createSurcharge(actor(req), ws(req), parse(surchargeBody, req.body))));
-    r.put('/orders/:id/surcharge', gate(S.orders, W), async (req, res) =>
-      res.json(await commercial.setOrderSurcharge(actor(req), ws(req), id(req), parse(orderSurchargeBody, req.body).surchargeId)));
     r.put('/orders/:id/incoterm', gate(S.orders, W), async (req, res) =>
       res.json(await commercial.setOrderIncoterm(actor(req), ws(req), id(req), parse(orderIncotermBody, req.body).incoterm)));
-    r.get('/rebates', gate(S.rebates, R), async (req, res) => res.json(await commercial.rebates(actor(req), ws(req))));
-    r.post('/rebates', gate(S.rebates, W), async (req, res) => res.status(201).json(await commercial.createRebate(actor(req), ws(req), parse(rebateBody, req.body))));
-    r.post('/rebates/accrue', gate(S.rebates, U), async (req, res) => res.json(await commercial.accrueRebates(actor(req), ws(req), parse(accrueBody, req.body))));
-    r.post('/rebates/accruals/:id/settle', gate(S.rebates, U), async (req, res) => res.json(await commercial.settleRebate(actor(req), ws(req), id(req))));
-    r.get('/statements', gate(S.statements, R), async (req, res) => res.json(await commercial.statement(actor(req), ws(req), parse(commercialStatementQuery, req.query).companyId)));
     r.put('/early-pay', gate(S.customers, U), async (req, res) => res.json(await commercial.saveEarlyPay(actor(req), ws(req), parse(earlyPayBody, req.body))));
-    r.get('/leakage', gate(S.leakage, R), async (req, res) => res.json(await commercial.leakage(actor(req), ws(req))));
 
     const pub = Router();
     pub.get('/orders/:token', async (req, res) => res.json(await desk.publicPortal(String(req.params.token ?? ''))));

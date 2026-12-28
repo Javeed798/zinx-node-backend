@@ -11,15 +11,10 @@ import { AccessLevel } from '../rbac/access-level.js';
 import {
   attributionBody,
   audienceBody,
-  bookmarkBody,
   churnBody,
-  contingentBody,
-  deviceBody,
   proposalBody,
   proposalStatusBody,
   renewalBody,
-  scorecardBody,
-  scorecardRecordBody,
   SuiteRetainService,
 } from '../services/suite-retain.service.js';
 import { routeKit } from '../supply/routes/kit.js';
@@ -43,14 +38,6 @@ export function createSuiteRetainRouters(deps: {
 }): { retain: SuiteRetainService; mounts: readonly { path: string; router: Router }[] } {
   const retain = new SuiteRetainService(new OrmUnitOfWork(deps.orm, deps.logger));
   const { gate, actor, ws, id } = routeKit(deps.permit);
-
-  const work = Router({ mergeParams: true });
-  work.use(owned(['/bookmarks']));
-  work.use(deps.requireAuth.handler);
-  work.use(deps.requireProduct.require('wrk').handler);
-  work.get('/bookmarks', gate('work.bookmarks', AccessLevel.READ), async (req, res) => res.json(await retain.listBookmarks(actor(req), ws(req))));
-  work.post('/bookmarks', gate('work.bookmarks', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await retain.createBookmark(actor(req), ws(req), parse(bookmarkBody, req.body))));
 
   const crm = Router({ mergeParams: true });
   crm.use(owned(['/audiences', '/attribution', '/proposals', '/renewals', '/churn']));
@@ -80,46 +67,10 @@ export function createSuiteRetainRouters(deps: {
   crm.post('/churn/:riskId/save', gate('crm.success.churn', AccessLevel.UPDATE), async (req, res) =>
     res.json(await retain.saveChurn(actor(req), ws(req), id(req, 'riskId'))));
 
-  const people = Router({ mergeParams: true });
-  people.use(owned(['/contingent']));
-  people.use(deps.requireAuth.handler);
-  people.use(deps.requireProduct.require('peo').handler);
-  people.get('/contingent', gate('people.contingent', AccessLevel.READ), async (req, res) => res.json(await retain.listContingent(actor(req), ws(req))));
-  people.post('/contingent', gate('people.contingent', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await retain.createContingent(actor(req), ws(req), parse(contingentBody, req.body))));
-  people.post('/contingent/:workerId/end', gate('people.contingent', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await retain.endContingent(actor(req), ws(req), id(req, 'workerId'))));
-
-  const service = Router({ mergeParams: true });
-  service.use(owned(['/devices']));
-  service.use(deps.requireAuth.handler);
-  service.use(deps.requireProduct.require('svc').handler);
-  service.get('/devices', gate('service.devices', AccessLevel.READ), async (req, res) => res.json(await retain.listDevices(actor(req), ws(req))));
-  service.post('/devices', gate('service.devices', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await retain.createDevice(actor(req), ws(req), parse(deviceBody, req.body))));
-  service.post('/devices/:deviceId/retire', gate('service.devices', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await retain.retireDevice(actor(req), ws(req), id(req, 'deviceId'))));
-
-  const insights = Router({ mergeParams: true });
-  insights.use(owned(['/scorecards']));
-  insights.use(deps.requireAuth.handler);
-  insights.use(deps.requireProduct.require('ins').handler);
-  insights.get('/scorecards', gate('insights.scorecards', AccessLevel.READ), async (req, res) => res.json(await retain.listScorecards(actor(req), ws(req))));
-  insights.post('/scorecards', gate('insights.scorecards', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await retain.createScorecard(actor(req), ws(req), parse(scorecardBody, req.body))));
-  insights.post('/scorecards/:scorecardId/record', gate('insights.scorecards', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await retain.recordScorecard(actor(req), ws(req), id(req, 'scorecardId'), parse(scorecardRecordBody, req.body).actual)));
-  insights.post('/scorecards/:scorecardId/close', gate('insights.scorecards', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await retain.closeScorecard(actor(req), ws(req), id(req, 'scorecardId'))));
-
   return {
     retain,
     mounts: [
-      { path: '/api/v1/workspaces/:workspaceId/work', router: work },
-      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm },
-      { path: '/api/v1/workspaces/:workspaceId/people', router: people },
-      { path: '/api/v1/workspaces/:workspaceId/service', router: service },
-      { path: '/api/v1/workspaces/:workspaceId/insights', router: insights },
+      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm }
     ],
   };
 }

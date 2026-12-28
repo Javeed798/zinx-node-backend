@@ -24,8 +24,6 @@ export const MANUFACTURING_NAV_CHILDREN: readonly NavCatalogNode[] = [
     children: [
       { type: 'module', slug: 'manufacturing.boms', name: 'Bills of materials', href: '/manufacturing/boms', icon: 'layers' },
       { type: 'module', slug: 'manufacturing.work-centers', name: 'Work centers', href: '/manufacturing/work-centers', icon: 'wrench' },
-      { type: 'module', slug: 'manufacturing.routings', name: 'Routings', href: '/manufacturing/routings', icon: 'layers' },
-      { type: 'module', slug: 'manufacturing.instructions', name: 'Work instructions', href: '/manufacturing/instructions', icon: 'clipboard-list' },
       { type: 'module', slug: 'manufacturing.costing', name: 'Costing & where-used', href: '/manufacturing/costing', icon: 'scale' },
       { type: 'module', slug: 'manufacturing.change-orders', name: 'Change orders', href: '/manufacturing/change-orders', icon: 'repeat' },
     ],
@@ -41,10 +39,6 @@ export const MANUFACTURING_NAV_CHILDREN: readonly NavCatalogNode[] = [
       { type: 'module', slug: 'manufacturing.capacity', name: 'Capacity', href: '/manufacturing/capacity', icon: 'bar-chart-2' },
       { type: 'module', slug: 'manufacturing.orders', name: 'Production orders', href: '/manufacturing/orders', icon: 'clipboard-list' },
       { type: 'module', slug: 'manufacturing.shop-floor', name: 'Shop floor', href: '/manufacturing/shop-floor', icon: 'timer' },
-      { type: 'module', slug: 'manufacturing.handover', name: 'Shift handover', href: '/manufacturing/handover', icon: 'repeat' },
-      { type: 'module', slug: 'manufacturing.changeovers', name: 'Changeovers', href: '/manufacturing/changeovers', icon: 'repeat' },
-      { type: 'module', slug: 'manufacturing.clearance', name: 'Line clearance', href: '/manufacturing/clearance', icon: 'clipboard-list' },
-      { type: 'module', slug: 'manufacturing.andon', name: 'Andon', href: '/manufacturing/andon', icon: 'activity' },
       { type: 'module', slug: 'manufacturing.subcontracting', name: 'Subcontracting', href: '/manufacturing/subcontracting', icon: 'truck' },
     ],
   },
@@ -56,12 +50,7 @@ export const MANUFACTURING_NAV_CHILDREN: readonly NavCatalogNode[] = [
     children: [
       { type: 'module', slug: 'manufacturing.inspection-plans', name: 'Inspection plans', href: '/manufacturing/inspection-plans', icon: 'clipboard-list' },
       { type: 'module', slug: 'manufacturing.quality-checks', name: 'Quality checks', href: '/manufacturing/quality-checks', icon: 'check-circle' },
-      { type: 'module', slug: 'manufacturing.fai', name: 'First-article inspections', href: '/manufacturing/fai', icon: 'check-circle' },
-      { type: 'module', slug: 'manufacturing.batches', name: 'Batch records', href: '/manufacturing/batches', icon: 'clipboard-list' },
       { type: 'module', slug: 'manufacturing.ncr', name: 'Non-conformances', href: '/manufacturing/ncr', icon: 'shield' },
-      { type: 'module', slug: 'manufacturing.rework', name: 'Rework orders', href: '/manufacturing/rework', icon: 'repeat' },
-      { type: 'module', slug: 'manufacturing.tooling', name: 'Tooling', href: '/manufacturing/tooling', icon: 'wrench' },
-      { type: 'module', slug: 'manufacturing.calibration', name: 'Tool calibration', href: '/manufacturing/calibration', icon: 'wrench' },
     ],
   },
   {
@@ -73,7 +62,6 @@ export const MANUFACTURING_NAV_CHILDREN: readonly NavCatalogNode[] = [
       { type: 'module', slug: 'manufacturing.oee', name: 'OEE & losses', href: '/manufacturing/oee', icon: 'target' },
       { type: 'module', slug: 'manufacturing.downtime', name: 'Downtime', href: '/manufacturing/downtime', icon: 'clock' },
       { type: 'module', slug: 'manufacturing.traceability', name: 'Traceability', href: '/manufacturing/traceability', icon: 'search' },
-      { type: 'module', slug: 'manufacturing.iot', name: 'IoT', href: '/manufacturing/iot', icon: 'activity' },
     ],
   },
   {

@@ -290,8 +290,7 @@ describe('operations wave', () => {
 });
 
 describe('scale wave', () => {
-  it('exposes queue and insights bottlenecks', async () => {
-    expect((await h.as(h.admin).get(auto('/queue'))).status).toBe(200);
+  it('exposes insights bottlenecks', async () => {
     const insights = await h.as(h.admin).get(auto('/insights?days=7'));
     expect(insights.status).toBe(200);
     expect(insights.body.slowestNodes).toEqual(expect.any(Array));
@@ -321,7 +320,7 @@ describe('scale wave', () => {
     expect((await h.as(h.admin).get(auto(`/workflows/${wf.id}/evaluations`))).status).toBe(200);
   });
 
-  it('queues a manual run and drains it', async () => {
+  it('queues a manual run and the worker picks it up', async () => {
     const wf = await createWorkflow({
       graph: {
         nodes: [{ id: 'start', type: 'trigger.manual', position: { x: 0, y: 0 }, data: { nodeType: 'trigger.manual' } }],
@@ -331,9 +330,11 @@ describe('scale wave', () => {
     const queued = await h.as(h.admin).post(auto(`/workflows/${wf.id}/execute`), { triggerData: { ping: true }, queue: true });
     expect(queued.status).toBe(200);
     expect(['queued', 'running', 'success']).toContain(queued.body.status);
-    const drained = await h.as(h.admin).post(auto('/queue/drain'), {});
-    expect(drained.status).toBe(200);
-    const execution = await h.as(h.admin).get(auto(`/executions/${queued.body.id}`));
+    let execution = await h.as(h.admin).get(auto(`/executions/${queued.body.id}`));
+    for (let tries = 0; tries < 40 && execution.body.status === 'queued'; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      execution = await h.as(h.admin).get(auto(`/executions/${queued.body.id}`));
+    }
     expect(execution.status).toBe(200);
     expect(execution.body.status).not.toBe('queued');
   });

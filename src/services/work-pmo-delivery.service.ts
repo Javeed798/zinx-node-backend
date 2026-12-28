@@ -18,20 +18,15 @@ import {
   PrjCompanyLinkRecord,
   PrjCutoverRecord,
   PrjCutoverStepRecord,
-  PrjEscalationRecord,
   PrjFreezeWindowRecord,
   PrjQualityItemRecord,
   PrjResourceRequestRecord,
-  PrjSlaRuleRecord,
   SvcTicketRecord,
 } from '../persistence/work-pmo-delivery.records.js';
-import { PrjRaidItemRecord } from '../persistence/work-pmo.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
 import type { Actor } from '../types/actor.js';
 import { pageItems, type WorkListQuery } from './work-page.js';
-
-const DEFAULT_SLA = { criticalDays: 3, highDays: 7, mediumDays: 14, lowDays: 21 };
 
 export class WorkPmoDeliveryService {
   private readonly projects = new ProjectRepository();
@@ -132,143 +127,6 @@ export class WorkPmoDeliveryService {
     });
   }
 
-  flow(actor: Actor, workspaceId: string, projectId?: string, query: WorkListQuery = {}) {
-    return this.orm.read(async (tx) => {
-      await this.workspaceVisible(tx, actor, workspaceId);
-      if (projectId) await this.visibleProject(tx, actor, workspaceId, projectId);
-      const visible = await this.visibleIds(tx, actor, workspaceId);
-      const projects = (await tx.em.find(ProjectRecord, { where: { workspaceId, deletedAt: IsNull() } })).filter(
-        (row) => visible.has(row.id) && (!projectId || row.id === projectId),
-      );
-      const names = new Map(projects.map((row) => [row.id, row.name]));
-      const projectIds = projects.map((row) => row.id);
-      const tasks = projectIds.length
-        ? await tx.em.find(ProjectTaskRecord, { where: { projectId: In(projectIds), deletedAt: IsNull() } })
-        : [];
-      const today = isoToday();
-      const open = tasks.filter((task) => task.completedAt === null);
-      const wip = open.filter((task) => task.startedAt || (task.startOn && task.startOn <= today));
-      const aging = { fresh: 0, week: 0, stale: 0 };
-      for (const task of wip) {
-        const started = (task.startedAt ? task.startedAt.toISOString().slice(0, 10) : task.startOn) ?? today;
-        const age = daysBetween(started, today);
-        if (age <= 7) aging.fresh += 1;
-        else if (age <= 14) aging.week += 1;
-        else aging.stale += 1;
-      }
-      const since = addDays(today, -30);
-      const done = tasks.filter((task) => task.completedAt && task.completedAt.toISOString().slice(0, 10) >= since);
-      const cycleDays = done
-        .map((task) => {
-          const start = task.startedAt ?? task.createdAt;
-          return Math.max(0, Math.round((task.completedAt!.getTime() - start.getTime()) / 86_400_000));
-        })
-        .filter((value) => Number.isFinite(value));
-      const avgCycle = cycleDays.length ? Number((cycleDays.reduce((sum, value) => sum + value, 0) / cycleDays.length).toFixed(1)) : 0;
-      const throughput = tasks.filter((task) => task.completedAt && task.completedAt.toISOString().slice(0, 10) >= addDays(today, -14)).length;
-      const needle = query.q?.toLowerCase() ?? '';
-      const rows = wip
-        .map((task) => ({
-          id: task.id,
-          projectId: task.projectId,
-          projectName: names.get(task.projectId) ?? '',
-          name: task.name,
-          startedOn: task.startedAt ? task.startedAt.toISOString().slice(0, 10) : task.startOn,
-          dueOn: task.dueOn,
-          blockedReason: task.blockedReason,
-        }))
-        .filter((item) => {
-          if (query.filter === 'blocked' && !item.blockedReason) return false;
-          if (!needle) return true;
-          return `${item.name} ${item.projectName}`.toLowerCase().includes(needle);
-        });
-      return {
-        open: open.length,
-        wip: wip.length,
-        blocked: open.filter((task) => Boolean(task.blockedReason)).length,
-        aging,
-        avgCycleDays: avgCycle,
-        throughput14: throughput,
-        ...pageItems(rows, query),
-      };
-    });
-  }
-
-  aging(actor: Actor, workspaceId: string, projectId?: string, query: WorkListQuery = {}) {
-    return this.orm.read(async (tx) => {
-      await this.workspaceVisible(tx, actor, workspaceId);
-      if (projectId) await this.visibleProject(tx, actor, workspaceId, projectId);
-      const visible = await this.visibleIds(tx, actor, workspaceId);
-      const rules = await this.slaOf(tx, workspaceId);
-      const names = await this.projectNameMap(tx, workspaceId);
-      const items = await tx.em.find(PrjRaidItemRecord, {
-        where: { workspaceId, deletedAt: IsNull(), ...(projectId ? { projectId } : {}) },
-        order: { createdAt: 'ASC' },
-      });
-      const today = isoToday();
-      const open = items.filter(
-        (row) => visible.has(row.projectId) && row.status !== 'closed' && (row.kind === 'issue' || row.kind === 'risk'),
-      );
-      const openItems = open.map((row) => {
-        const due = row.slaDueOn ?? addDays(row.createdAt.toISOString().slice(0, 10), slaDays(rules, row.severity));
-        const ageDays = daysBetween(row.createdAt.toISOString().slice(0, 10), today);
-        return {
-          id: row.id,
-          projectId: row.projectId,
-          projectName: names.get(row.projectId) ?? '',
-          title: row.title,
-          kind: row.kind,
-          severity: row.severity,
-          ageDays,
-          slaDueOn: due,
-          breached: due < today,
-          residualScore:
-            row.residualProbability && row.residualImpact ? row.residualProbability * row.residualImpact : null,
-          responseStrategy: row.responseStrategy,
-        };
-      });
-      return {
-        sla: rules,
-        ...pageItems(openItems, query),
-        breached: openItems.filter((item) => item.breached).length,
-      };
-    });
-  }
-
-  getSla(actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => {
-      await this.workspaceVisible(tx, actor, workspaceId);
-      return this.slaOf(tx, workspaceId);
-    });
-  }
-
-  saveSla(
-    actor: Actor,
-    workspaceId: string,
-    input: { criticalDays?: number; highDays?: number; mediumDays?: number; lowDays?: number },
-  ) {
-    return this.orm.run(async (tx) => {
-      await this.workspaceVisible(tx, actor, workspaceId);
-      let row = await tx.em.findOne(PrjSlaRuleRecord, { where: { workspaceId } });
-      if (!row) {
-        row = tx.em.create(PrjSlaRuleRecord, {
-          workspaceId,
-          ...DEFAULT_SLA,
-          updatedBy: actor.userId,
-          updatedAt: new Date(),
-        });
-      }
-      if (input.criticalDays !== undefined) row.criticalDays = input.criticalDays;
-      if (input.highDays !== undefined) row.highDays = input.highDays;
-      if (input.mediumDays !== undefined) row.mediumDays = input.mediumDays;
-      if (input.lowDays !== undefined) row.lowDays = input.lowDays;
-      row.updatedBy = actor.userId;
-      row.updatedAt = new Date();
-      await tx.em.save(row);
-      return this.slaView(row);
-    });
-  }
-
   listFreezes(actor: Actor, workspaceId: string, projectId?: string, query: WorkListQuery = {}) {
     return this.orm.read(async (tx) => {
       await this.workspaceVisible(tx, actor, workspaceId);
@@ -317,93 +175,6 @@ export class WorkPmoDeliveryService {
       if (!row) throw new NotFoundError('Freeze window', freezeId);
       if (row.projectId) await this.visibleProject(tx, actor, workspaceId, row.projectId);
       await tx.em.remove(row);
-    });
-  }
-
-  listEscalations(actor: Actor, workspaceId: string, projectId?: string, query: WorkListQuery = {}) {
-    return this.orm.read(async (tx) => {
-      await this.workspaceVisible(tx, actor, workspaceId);
-      if (projectId) await this.visibleProject(tx, actor, workspaceId, projectId);
-      const visible = await this.visibleIds(tx, actor, workspaceId);
-      const names = await this.projectNameMap(tx, workspaceId);
-      const rows = await tx.em.find(PrjEscalationRecord, {
-        where: { workspaceId, ...(projectId ? { projectId } : {}) },
-        order: { createdAt: 'DESC' },
-      });
-      const ownerIds = [...new Set(rows.map((row) => row.ownerUserId).filter((id): id is string => Boolean(id)))];
-      const owners = ownerIds.length ? await tx.em.find(UserRecord, { where: { id: In(ownerIds) } }) : [];
-      const ownerNames = new Map(owners.map((row) => [row.id, `${row.firstName} ${row.lastName}`.trim()]));
-      const all = rows
-        .filter((row) => visible.has(row.projectId))
-        .map((row) => this.escalationView(row, names, ownerNames));
-      const filtered = all.filter((row) => {
-        if (!query.status || query.status === 'all') return true;
-        if (query.status === 'open') return row.status !== 'resolved';
-        return row.status === query.status;
-      });
-      return {
-        ...pageItems(filtered, query),
-        summary: {
-          open: all.filter((row) => row.status === 'open').length,
-          acked: all.filter((row) => row.status === 'acked').length,
-          resolved: all.filter((row) => row.status === 'resolved').length,
-        },
-      };
-    });
-  }
-
-  createEscalation(
-    actor: Actor,
-    workspaceId: string,
-    input: { projectId: string; raidId?: string | null; title: string; reason?: string | null; ownerUserId?: string | null; dueOn?: string | null },
-  ) {
-    return this.orm.run(async (tx) => {
-      await this.visibleProject(tx, actor, workspaceId, input.projectId);
-      if (input.raidId) {
-        const raid = await tx.em.findOne(PrjRaidItemRecord, {
-          where: { id: input.raidId, workspaceId, deletedAt: IsNull() },
-        });
-        if (!raid || raid.projectId !== input.projectId) throw new NotFoundError('RAID item', input.raidId);
-      }
-      const row = tx.em.create(PrjEscalationRecord, {
-        id: randomUUID(),
-        workspaceId,
-        projectId: input.projectId,
-        raidId: input.raidId ?? null,
-        title: input.title,
-        reason: input.reason ?? null,
-        status: 'open',
-        ownerUserId: input.ownerUserId ?? actor.userId,
-        dueOn: input.dueOn ?? null,
-        raisedBy: actor.userId,
-        createdAt: new Date(),
-        resolvedAt: null,
-      });
-      await tx.em.save(row);
-      const names = await this.projectNameMap(tx, workspaceId);
-      return this.escalationView(row, names);
-    });
-  }
-
-  updateEscalation(
-    actor: Actor,
-    workspaceId: string,
-    escalationId: string,
-    input: { status?: 'open' | 'acked' | 'resolved'; ownerUserId?: string | null; dueOn?: string | null },
-  ) {
-    return this.orm.run(async (tx) => {
-      const row = await tx.em.findOne(PrjEscalationRecord, { where: { id: escalationId, workspaceId } });
-      if (!row) throw new NotFoundError('Escalation', escalationId);
-      await this.visibleProject(tx, actor, workspaceId, row.projectId);
-      if (input.status) {
-        row.status = input.status;
-        row.resolvedAt = input.status === 'resolved' ? new Date() : null;
-      }
-      if (input.ownerUserId !== undefined) row.ownerUserId = input.ownerUserId;
-      if (input.dueOn !== undefined) row.dueOn = input.dueOn;
-      await tx.em.save(row);
-      const names = await this.projectNameMap(tx, workspaceId);
-      return this.escalationView(row, names);
     });
   }
 
@@ -760,43 +531,6 @@ export class WorkPmoDeliveryService {
     });
   }
 
-  async runScheduledDelivery() {
-    return this.orm.run(async (tx) => {
-      const workspaces = await tx.em.find(ProjectRecord, { where: { deletedAt: IsNull() } });
-      const workspaceIds = [...new Set(workspaces.map((row) => row.workspaceId))];
-      const today = isoToday();
-      for (const workspaceId of workspaceIds) {
-        const rules = await this.slaOf(tx, workspaceId);
-        const issues = await tx.em.find(PrjRaidItemRecord, { where: { workspaceId, deletedAt: IsNull() } });
-        for (const item of issues) {
-          if (item.status === 'closed' || (item.kind !== 'issue' && item.kind !== 'risk')) continue;
-          const due = item.slaDueOn ?? addDays(item.createdAt.toISOString().slice(0, 10), slaDays(rules, item.severity));
-          if (due >= today) continue;
-          const existing = await tx.em.findOne(PrjEscalationRecord, {
-            where: { workspaceId, raidId: item.id, status: In(['open', 'acked']) },
-          });
-          if (existing) continue;
-          await tx.em.save(
-            tx.em.create(PrjEscalationRecord, {
-              id: randomUUID(),
-              workspaceId,
-              projectId: item.projectId,
-              raidId: item.id,
-              title: `SLA breach: ${item.title}`,
-              reason: `Open since ${item.createdAt.toISOString().slice(0, 10)}; SLA due ${due}`,
-              status: 'open',
-              ownerUserId: item.ownerUserId,
-              dueOn: today,
-              raisedBy: item.createdBy,
-              createdAt: new Date(),
-              resolvedAt: null,
-            }),
-          );
-        }
-      }
-    });
-  }
-
   private async cutoverView(tx: OrmTx, projectId: string, query: WorkListQuery = {}) {
     const row = await tx.em.findOne(PrjCutoverRecord, { where: { projectId } });
     const steps = await tx.em.find(PrjCutoverStepRecord, { where: { projectId }, order: { createdAt: 'ASC' } });
@@ -896,20 +630,6 @@ export class WorkPmoDeliveryService {
     return map;
   }
 
-  private async slaOf(tx: OrmTx, workspaceId: string) {
-    const row = await tx.em.findOne(PrjSlaRuleRecord, { where: { workspaceId } });
-    return row ? this.slaView(row) : { ...DEFAULT_SLA };
-  }
-
-  private slaView(row: PrjSlaRuleRecord) {
-    return {
-      criticalDays: row.criticalDays,
-      highDays: row.highDays,
-      mediumDays: row.mediumDays,
-      lowDays: row.lowDays,
-    };
-  }
-
   private freezeView(row: PrjFreezeWindowRecord, names: Map<string, string>) {
     return {
       id: row.id,
@@ -919,22 +639,6 @@ export class WorkPmoDeliveryService {
       startsOn: row.startsOn,
       endsOn: row.endsOn,
       reason: row.reason,
-    };
-  }
-
-  private escalationView(row: PrjEscalationRecord, names: Map<string, string>, ownerNames = new Map<string, string>()) {
-    return {
-      id: row.id,
-      projectId: row.projectId,
-      projectName: names.get(row.projectId) ?? '',
-      raidId: row.raidId,
-      title: row.title,
-      reason: row.reason,
-      status: row.status,
-      ownerUserId: row.ownerUserId,
-      ownerName: row.ownerUserId ? (ownerNames.get(row.ownerUserId) ?? null) : null,
-      dueOn: row.dueOn,
-      createdAt: row.createdAt,
     };
   }
 
@@ -983,10 +687,6 @@ function addDays(iso: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function daysBetween(from: string, to: string) {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-}
-
 function inWindow(value: string | null, from: string, until: string) {
   return Boolean(value && value >= from && value <= until);
 }
@@ -1002,13 +702,6 @@ function onLeave(windows: { start: string; end: string }[], iso: string) {
 
 function freezeHits(rows: PrjFreezeWindowRecord[], projectId: string, iso: string) {
   return rows.some((row) => row.startsOn <= iso && row.endsOn >= iso && (!row.projectId || row.projectId === projectId));
-}
-
-function slaDays(rules: { criticalDays: number; highDays: number; mediumDays: number; lowDays: number }, severity: string) {
-  if (severity === 'critical') return rules.criticalDays;
-  if (severity === 'high') return rules.highDays;
-  if (severity === 'low') return rules.lowDays;
-  return rules.mediumDays;
 }
 
 export async function activeFreeze(tx: OrmTx, workspaceId: string, projectId: string, iso = isoToday()) {

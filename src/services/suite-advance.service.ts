@@ -8,11 +8,7 @@ import {
   CrmCustomFieldRecord,
   CrmEmailLogRecord,
   CrmSavedReportRecord,
-  CrmSchedulerSlotRecord,
-  FinRetainerRecord,
-  InsRetentionRecord,
-  SvcPlaybookRecord,
-  WrkFormRecord,
+  CrmSchedulerSlotRecord
 } from '../persistence/suite-advance.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 
@@ -37,22 +33,6 @@ export const savedReportBody = z.object({
   name: z.string().trim().min(1).max(160),
   source: z.string().trim().min(1).max(80).default('leads'),
   metric: z.string().trim().min(1).max(80).default('count'),
-});
-export const formBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  fields: z.string().max(4000).default(''),
-});
-export const retainerBody = z.object({
-  customer: z.string().trim().min(1).max(160),
-  amount: z.number().int().min(0).max(1_000_000_000).default(0),
-});
-export const retentionBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  rate: z.number().int().min(0).max(100).default(0),
-});
-export const playbookBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  body: z.string().max(8000).default(''),
 });
 
 export class SuiteAdvanceService {
@@ -188,97 +168,5 @@ export class SuiteAdvanceService {
 
   async publishReport(_actor: Actor, workspaceId: string, id: string) {
     return this.setStatus(workspaceId, id, 'Saved report', CrmSavedReportRecord, 'published');
-  }
-
-  async listForms(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(WrkFormRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createForm(actor: Actor, workspaceId: string, body: z.infer<typeof formBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(WrkFormRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        fields: body.fields,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async publishForm(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Form', WrkFormRecord, 'published');
-  }
-
-  async listRetainers(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(FinRetainerRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createRetainer(actor: Actor, workspaceId: string, body: z.infer<typeof retainerBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(FinRetainerRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        customer: body.customer,
-        amount: body.amount,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async receiveRetainer(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Retainer', FinRetainerRecord, 'received');
-  }
-
-  async listRetention(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(InsRetentionRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createRetention(actor: Actor, workspaceId: string, body: z.infer<typeof retentionBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(InsRetentionRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        rate: body.rate,
-        status: 'open',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async closeRetention(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Retention rate', InsRetentionRecord, 'closed');
-  }
-
-  async listPlaybooks(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(SvcPlaybookRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createPlaybook(actor: Actor, workspaceId: string, body: z.infer<typeof playbookBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(SvcPlaybookRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        body: body.body,
-        status: 'draft',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async readyPlaybook(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Playbook', SvcPlaybookRecord, 'ready');
   }
 }

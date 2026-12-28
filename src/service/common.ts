@@ -13,12 +13,6 @@ export const SVC_SLUGS = {
   knowledge: 'service.knowledge',
   billing: 'service.billing',
   portal: 'service.portal',
-  email: 'service.email',
-  chat: 'service.chat',
-  csat: 'service.csat',
-  field: 'service.field',
-  fieldTech: 'service.field-tech',
-  warranties: 'service.warranties',
 } as const;
 
 export const SVC_PREFIXES: Record<string, string> = {
@@ -28,9 +22,6 @@ export const SVC_PREFIXES: Record<string, string> = {
   wty_claim: 'CLM',
   wty_contract: 'SCT',
 };
-
-export const WORK_ORDER_STATUSES = ['draft', 'scheduled', 'dispatched', 'in_progress', 'completed', 'cancelled'] as const;
-export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 
 export const TICKET_STATUSES = ['new', 'open', 'pending', 'resolved', 'closed'] as const;
 export const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;

@@ -12,10 +12,6 @@ import { AccessLevel } from '../rbac/access-level.js';
 import {
   customFieldBody,
   emailLogBody,
-  formBody,
-  playbookBody,
-  retainerBody,
-  retentionBody,
   savedReportBody,
   schedulerBody,
   SuiteAdvanceService,
@@ -67,54 +63,10 @@ export function createSuiteAdvanceRouters(deps: {
   crm.post('/saved-reports/:reportId/publish', gate('crm.analytics.custom', AccessLevel.UPDATE), async (req, res) =>
     res.json(await advance.publishReport(actor(req), ws(req), id(req, 'reportId'))));
 
-  const work = Router({ mergeParams: true });
-  work.use(owned(['/forms']));
-  work.use(deps.requireAuth.handler);
-  work.use(deps.requireProduct.require('wrk').handler);
-  work.get('/forms', gate('work.forms', AccessLevel.READ), async (req, res) => res.json(await advance.listForms(actor(req), ws(req))));
-  work.post('/forms', gate('work.forms', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await advance.createForm(actor(req), ws(req), parse(formBody, req.body))));
-  work.post('/forms/:formId/publish', gate('work.forms', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await advance.publishForm(actor(req), ws(req), id(req, 'formId'))));
-
-  const finance = Router({ mergeParams: true });
-  finance.use(owned(['/retainers']));
-  finance.use(deps.requireAuth.handler);
-  finance.use(deps.requireProduct.require('fin').handler);
-  finance.get('/retainers', gate('finance.retainers', AccessLevel.READ), async (req, res) => res.json(await advance.listRetainers(actor(req), ws(req))));
-  finance.post('/retainers', gate('finance.retainers', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await advance.createRetainer(actor(req), ws(req), parse(retainerBody, req.body))));
-  finance.post('/retainers/:retainerId/receive', gate('finance.retainers', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await advance.receiveRetainer(actor(req), ws(req), id(req, 'retainerId'))));
-
-  const insights = Router({ mergeParams: true });
-  insights.use(owned(['/retention']));
-  insights.use(deps.requireAuth.handler);
-  insights.use(deps.requireProduct.require('ins').handler);
-  insights.get('/retention', gate('insights.retention', AccessLevel.READ), async (req, res) => res.json(await advance.listRetention(actor(req), ws(req))));
-  insights.post('/retention', gate('insights.retention', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await advance.createRetention(actor(req), ws(req), parse(retentionBody, req.body))));
-  insights.post('/retention/:retentionId/close', gate('insights.retention', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await advance.closeRetention(actor(req), ws(req), id(req, 'retentionId'))));
-
-  const service = Router({ mergeParams: true });
-  service.use(owned(['/playbooks']));
-  service.use(deps.requireAuth.handler);
-  service.use(deps.requireProduct.require('svc').handler);
-  service.get('/playbooks', gate('service.playbooks', AccessLevel.READ), async (req, res) => res.json(await advance.listPlaybooks(actor(req), ws(req))));
-  service.post('/playbooks', gate('service.playbooks', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await advance.createPlaybook(actor(req), ws(req), parse(playbookBody, req.body))));
-  service.post('/playbooks/:playbookId/ready', gate('service.playbooks', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await advance.readyPlaybook(actor(req), ws(req), id(req, 'playbookId'))));
-
   return {
     advance,
     mounts: [
-      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm },
-      { path: '/api/v1/workspaces/:workspaceId/work', router: work },
-      { path: '/api/v1/workspaces/:workspaceId/finance', router: finance },
-      { path: '/api/v1/workspaces/:workspaceId/insights', router: insights },
-      { path: '/api/v1/workspaces/:workspaceId/service', router: service },
+      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm }
     ],
   };
 }

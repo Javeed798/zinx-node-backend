@@ -68,9 +68,6 @@ export class CrmRoutes {
     const goalsUpdate = permit.require('crm.analytics.goals', AccessLevel.UPDATE).handler;
     const leaderboardRead = permit.require('crm.analytics.leaderboard', AccessLevel.READ).handler;
 
-    this.router.get('/assistant', overviewRead, sales.assistantDesk);
-    this.router.post('/assistant/ask', overviewRead, sales.assistantAsk);
-    this.router.post('/assistant/summaries', overviewRead, sales.assistantSummary);
     this.router.get('/sales/hub', overviewRead, sales.hub);
     this.router.get('/sales/worklist', worklistRead, sales.worklist);
     this.router.get('/sales/forecast', forecastRead, sales.forecast);

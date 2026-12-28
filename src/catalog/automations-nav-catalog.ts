@@ -14,7 +14,6 @@ export const AUTOMATIONS_NAV_CHILDREN: readonly NavCatalogNode[] = [
     mod('automations.home', 'Home', '/automations', 'home'),
     mod('automations.workflows', 'Workflows', '/automations/workflows', 'layers'),
     mod('automations.templates', 'Templates', '/automations/templates', 'book-open'),
-    mod('automations.processes', 'Process studio', '/automations/processes', 'git-branch'),
   ]),
   sub('automations.connect', 'Connect', 'globe', [
     mod('automations.apps', 'App directory', '/automations/apps', 'box'),
@@ -34,7 +33,6 @@ export const AUTOMATIONS_NAV_CHILDREN: readonly NavCatalogNode[] = [
   ]),
   sub('automations.operate', 'Operate', 'activity', [
     mod('automations.environments', 'Environments', '/automations/environments', 'git-branch'),
-    mod('automations.queue', 'Queue', '/automations/queue', 'list'),
     mod('automations.deadletter', 'Dead letter', '/automations/dead-letter', 'inbox'),
     mod('automations.alerts', 'Alerts', '/automations/alerts', 'bell'),
     mod('automations.reliability', 'Reliability', '/automations/reliability', 'shield'),

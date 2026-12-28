@@ -3,7 +3,6 @@ import type { Request, Response } from 'express';
 import { callbackBodySchema, evalCaseBodySchema, evalDatasetBodySchema } from '../dtos/automation-scale.schema.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
-import { readPage } from '../http/page.js';
 import { parseUuidParam } from '../http/request-params.js';
 import { zodDetails } from '../http/zod-details.js';
 import type { AutomationScaleService } from '../services/automation-scale.service.js';
@@ -71,24 +70,6 @@ export class AutomationScaleController extends BaseController {
   runDataset = async (req: Request, res: Response): Promise<void> => {
     this.ok(res, await this.scale.runDataset(actorOf(req), this.workspace(req), parseUuidParam(req.params.datasetId, 'datasetId')));
   };
-
-  jobs = async (req: Request, res: Response): Promise<void> => {
-    const page = req.query.page === undefined ? undefined : readPage(req.query);
-    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-    this.ok(
-      res,
-      await this.scale.listJobs(actorOf(req), this.workspace(req), {
-        page: page?.page,
-        pageSize: page?.pageSize,
-        status: status === 'failed' ? 'error' : status,
-      }),
-    );
-  };
-
-  drain = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.scale.drain(actorOf(req), this.workspace(req)));
-  };
-
   callback = async (req: Request, res: Response): Promise<void> => {
     const parsed = callbackBodySchema.safeParse(req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
     if (!parsed.success) throw new ValidationError(zodDetails(parsed.error));

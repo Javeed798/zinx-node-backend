@@ -1,7 +1,7 @@
 import type { ProductKey } from '../catalog/product-modules.js';
 
 const WORKSPACE = /^\/api\/v1\/workspaces\/([0-9a-f-]{36})(?:\/(.*))?$/i;
-const PUBLIC_WORKSPACE = /^\/api\/v1\/public\/(?:shop|partner|help|growth\/(?:book|pages)|suite\/(?:events|pages|sites|listings|bio|checkout|wiki|cards|office|write|deck|pdf|webinar|academy|status|apps))\/([0-9a-f-]{36})/i;
+const PUBLIC_WORKSPACE = /^\/api\/v1\/public\/(?:shop|partner|help|growth\/pages)\/([0-9a-f-]{36})/i;
 
 const PREFIX_PRODUCT: Record<string, ProductKey> = {
   crm: 'crm',
@@ -93,7 +93,7 @@ export function entitlementTarget(path: string, fallbackWorkspaceId: string | nu
     if (!head || head === 'products' || head === 'members' || head === 'settings' || head === 'actions') {
       return { workspaceId, productKey: null, subscriptionOnly: head !== 'settings' && head !== 'products' };
     }
-    if (head === 'settings' || head === 'vault') return { workspaceId, productKey: null, subscriptionOnly: false };
+    if (head === 'settings') return { workspaceId, productKey: null, subscriptionOnly: false };
     const product = PREFIX_PRODUCT[head] ?? (WORK_PREFIXES.has(head) ? 'wrk' : null);
     return { workspaceId, productKey: product, subscriptionOnly: product === null };
   }
@@ -112,13 +112,6 @@ function publicProduct(path: string): ProductKey | null {
   if (path.includes('/public/shop')) return 'shp';
   if (path.includes('/public/partner')) return 'crm';
   if (path.includes('/public/growth')) return 'crm';
-  if (path.includes('/public/suite/events') || path.includes('/public/suite/pages') || path.includes('/public/suite/sites') || path.includes('/public/suite/links') || path.includes('/public/suite/listings') || path.includes('/public/suite/bio') || path.includes('/public/suite/cards') || path.includes('/public/suite/webinar') || path.includes('/public/suite/academy')) return 'crm';
-  if (path.includes('/public/suite/wiki') || path.includes('/public/suite/office') || path.includes('/public/suite/write') || path.includes('/public/suite/deck') || path.includes('/public/suite/pdf') || path.includes('/public/suite/apps')) return 'wrk';
-  if (path.includes('/public/suite/status')) return 'svc';
-  if (path.includes('/public/suite/checkout')) return 'fin';
-  if (path.includes('/public/suite/rooms')) return 'wrk';
-  if (path.includes('/public/suite/assist')) return 'svc';
-  if (path.includes('/public/suite/certificates')) return 'peo';
   if (path.includes('/public/help')) return 'svc';
   if (path.includes('/public/work')) return 'wrk';
   return null;

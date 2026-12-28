@@ -1,7 +1,7 @@
 import type { Logger } from '../common/logger.js';
 import type { CrmMarketingService } from './crm-marketing.service.js';
 
-/** Sends scheduled campaigns and due journey steps. */
+/** Sends scheduled campaigns. */
 export class CrmMarketingScheduler {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
@@ -30,7 +30,7 @@ export class CrmMarketingScheduler {
     this.running = true;
     try {
       const result = await this.marketing.tick();
-      if (result.campaigns > 0 || result.journeys > 0) {
+      if (result.campaigns > 0) {
         this.logger.info(result, 'marketing mail dispatched');
       }
     } catch (error) {

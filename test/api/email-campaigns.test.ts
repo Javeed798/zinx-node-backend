@@ -30,7 +30,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-describe('email campaigns and journeys', () => {
+describe('email campaigns', () => {
   it('sends a campaign, skips opted-out contacts, and unsubscribe stops later mail', async () => {
     const okEmail = h.uniqueEmail('camp-ok');
     const skipEmail = h.uniqueEmail('camp-skip');
@@ -87,43 +87,6 @@ describe('email campaigns and journeys', () => {
     expect(second.status).toBe(200);
     expect(second.body.sentCount).toBe(0);
     expect(h.mails.filter((mail) => mail.to === okEmail && mail.subject.startsWith('Still here'))).toHaveLength(0);
-  });
-
-  it('sends the first journey step on enroll and waits on a later step', async () => {
-    const email = h.uniqueEmail('journey');
-    const contactId = await contact('Jun', email);
-    const list = await h.as(h.admin).post(crm('/contacts/segments'), {
-      name: 'Journey list',
-      kind: 'static',
-      contactIds: [contactId],
-    });
-    expect(list.status).toBe(201);
-
-    const journey = await h.as(h.admin).post(crm('/journeys'), {
-      name: 'Welcome series',
-      steps: [
-        { delayDays: 0, subject: 'Day zero {{firstName}}', body: 'First touch' },
-        { delayDays: 3, subject: 'Day three', body: 'Second touch' },
-      ],
-    });
-    expect(journey.status).toBe(201);
-    expect((await h.as(h.admin).post(crm(`/journeys/${journey.body.id}/activate`), {})).status).toBe(200);
-
-    const before = h.mails.length;
-    const enrolled = await h.as(h.admin).post(crm(`/journeys/${journey.body.id}/enroll`), { listId: list.body.id });
-    expect(enrolled.status).toBe(200);
-    expect(enrolled.body.added).toBe(1);
-
-    const first = h.mails.slice(before).filter((mail) => mail.to === email);
-    expect(first).toHaveLength(1);
-    expect(first[0]?.subject).toBe('Day zero Jun');
-    expect(h.mails.slice(before).some((mail) => mail.subject === 'Day three')).toBe(false);
-
-    const rows = await h.as(h.admin).get(crm(`/journeys/${journey.body.id}/enrollments`));
-    expect(rows.status).toBe(200);
-    expect(rows.body.items[0].status).toBe('active');
-    expect(rows.body.items[0].stepIndex).toBe(1);
-    expect(new Date(rows.body.items[0].nextSendAt).getTime()).toBeGreaterThan(Date.now() + 2 * 86_400_000);
   });
 
   it('holds a scheduled campaign until dispatch after the send time', async () => {

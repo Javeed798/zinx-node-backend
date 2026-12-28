@@ -9,9 +9,7 @@ import type { RequireWorkspaceProductFactory } from '../middleware/require-works
 import { OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 import { AccessLevel } from '../rbac/access-level.js';
 import {
-  checkBody,
   discountBody,
-  funnelBody,
   npsBody,
   packageBody,
   priceBookBody,
@@ -82,32 +80,10 @@ export function createSuiteOperateRouters(deps: {
   crm.post('/nps/:npsId/close', gate('crm.success.feedback', AccessLevel.UPDATE), async (req, res) =>
     res.json(await operate.closeNps(actor(req), ws(req), id(req, 'npsId'))));
 
-  const people = Router({ mergeParams: true });
-  people.use(owned(['/checks']));
-  people.use(deps.requireAuth.handler);
-  people.use(deps.requireProduct.require('peo').handler);
-  people.get('/checks', gate('people.checks', AccessLevel.READ), async (req, res) => res.json(await operate.listChecks(actor(req), ws(req))));
-  people.post('/checks', gate('people.checks', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await operate.createCheck(actor(req), ws(req), parse(checkBody, req.body))));
-  people.post('/checks/:checkId/clear', gate('people.checks', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await operate.clearCheck(actor(req), ws(req), id(req, 'checkId'))));
-
-  const insights = Router({ mergeParams: true });
-  insights.use(owned(['/funnels']));
-  insights.use(deps.requireAuth.handler);
-  insights.use(deps.requireProduct.require('ins').handler);
-  insights.get('/funnels', gate('insights.funnels', AccessLevel.READ), async (req, res) => res.json(await operate.listFunnels(actor(req), ws(req))));
-  insights.post('/funnels', gate('insights.funnels', AccessLevel.WRITE), async (req, res) =>
-    res.status(201).json(await operate.createFunnel(actor(req), ws(req), parse(funnelBody, req.body))));
-  insights.post('/funnels/:funnelId/close', gate('insights.funnels', AccessLevel.UPDATE), async (req, res) =>
-    res.json(await operate.closeFunnel(actor(req), ws(req), id(req, 'funnelId'))));
-
   return {
     operate,
     mounts: [
-      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm },
-      { path: '/api/v1/workspaces/:workspaceId/people', router: people },
-      { path: '/api/v1/workspaces/:workspaceId/insights', router: insights },
+      { path: '/api/v1/workspaces/:workspaceId/crm', router: crm }
     ],
   };
 }

@@ -468,7 +468,7 @@ export class OrdersService {
         body.shipTo ?? company.shipTo, body.billTo ?? company.billTo, body.notes ?? null, scope.actor.userId, body.priority ?? 0,
       ],
     );
-    await this.writeLines(tx, scope.workspaceId, id, body.companyId, lines);
+    await this.writeLines(tx, scope.workspaceId, id, lines);
     await refreshOrderControls(tx, scope.workspaceId, id);
     await slsAudit(tx, scope, 'sls_order', id, 'created', { total: t.total, quoteId: link.quoteId ?? null }, number);
     return id;
@@ -515,7 +515,7 @@ export class OrdersService {
         set('total', t.total);
         sets[sets.length - 1] = `total = $${p.values.length}::numeric + freight_amount + surcharge_amount`;
         await tx.query(`DELETE FROM sls_order_lines WHERE order_id = $1`, [id]);
-        await this.writeLines(tx, workspaceId, id, body.companyId ?? order.companyId, lines);
+        await this.writeLines(tx, workspaceId, id, lines);
       }
       if (sets.length) await tx.query(`UPDATE sls_orders SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, p.values);
       if (body.lines) {
@@ -697,23 +697,15 @@ export class OrdersService {
     });
   }
 
-  private async writeLines(tx: SqlExecutor, workspaceId: string, orderId: string, companyId: string, lines: Awaited<ReturnType<OrdersService['resolveLines']>>) {
-    const itemIds = [...new Set(lines.map((line) => line.itemId).filter((id): id is string => !!id))];
-    const mapped = itemIds.length
-      ? await tx.query<{ itemId: string; customerSku: string }>(
-        `SELECT item_id AS "itemId", customer_sku AS "customerSku" FROM sls_customer_items WHERE company_id = $1 AND item_id = ANY($2::uuid[])`,
-        [companyId, itemIds],
-      )
-      : [];
-    const skuByItem = new Map(mapped.map((row) => [row.itemId, row.customerSku]));
+  private async writeLines(tx: SqlExecutor, workspaceId: string, orderId: string, lines: Awaited<ReturnType<OrdersService['resolveLines']>>) {
     for (const [i, l] of lines.entries()) {
       const p = priceLine(l);
       await tx.query(
         `INSERT INTO sls_order_lines (id, order_id, workspace_id, line_no, item_id, description, quantity, unit_price, discount_pct, tax_rate, net_amount, tax_amount,
-                                      fulfillment, drop_ship_vendor_id, customer_sku)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+                                      fulfillment, drop_ship_vendor_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [randomUUID(), orderId, workspaceId, i + 1, l.itemId, l.description, l.quantity, l.unitPrice, l.discountPct, l.taxRate, p.net, p.tax,
-          l.fulfillment, l.dropShipVendorId, l.itemId ? skuByItem.get(l.itemId) ?? null : null],
+          l.fulfillment, l.dropShipVendorId],
       );
     }
   }

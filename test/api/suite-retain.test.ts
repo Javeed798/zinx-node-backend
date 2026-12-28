@@ -17,14 +17,7 @@ afterAll(async () => {
 });
 
 describe('suite retain', () => {
-  it('runs bookmarks, audiences, attribution, proposals, renewals, churn, contingent, devices, and scorecards', async () => {
-    const bookmark = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/work/bookmarks`, {
-      name: 'Partner portal',
-      url: 'https://holqen.example/partner',
-      note: 'Shared with vendors.',
-    });
-    expect(bookmark.status, JSON.stringify(bookmark.body)).toBe(201);
-
+  it('runs audiences, attribution, proposals, renewals, and churn', async () => {
     const audience = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/audiences`, {
       name: 'Year-end buyers',
       kind: 'customers',
@@ -73,38 +66,5 @@ describe('suite retain', () => {
     const saved = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/crm/churn/${churn.body.id}/save`);
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(saved.body.status).toBe('saved');
-
-    const worker = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/people/contingent`, {
-      name: 'Ravi Kumar',
-      vendor: 'Fieldforce',
-      role: 'Installer',
-    });
-    expect(worker.status, JSON.stringify(worker.body)).toBe(201);
-    const ended = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/people/contingent/${worker.body.id}/end`);
-    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
-    expect(ended.body.status).toBe('ended');
-
-    const device = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/devices`, {
-      name: 'Laptop 14',
-      serial: 'HQ-4412',
-      owner: 'Asha',
-    });
-    expect(device.status, JSON.stringify(device.body)).toBe(201);
-    const retired = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/service/devices/${device.body.id}/retire`);
-    expect(retired.status, JSON.stringify(retired.body)).toBe(200);
-    expect(retired.body.status).toBe('retired');
-
-    const scorecard = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/scorecards`, {
-      name: 'Renewal rate',
-      metric: 'Renewed accounts',
-      target: 20,
-    });
-    expect(scorecard.status, JSON.stringify(scorecard.body)).toBe(201);
-    const recorded = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/scorecards/${scorecard.body.id}/record`, { actual: 18 });
-    expect(recorded.status, JSON.stringify(recorded.body)).toBe(200);
-    expect(recorded.body.actual).toBe(18);
-    const closed = await h.as(h.admin).post(`/api/v1/workspaces/${h.workspaceId}/insights/scorecards/${scorecard.body.id}/close`);
-    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
-    expect(closed.body.status).toBe('closed');
   });
 });

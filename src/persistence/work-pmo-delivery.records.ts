@@ -24,30 +24,6 @@ export class SvcTicketRecord {
   deletedAt!: Date | null;
 }
 
-@Entity({ name: 'prj_sla_rules' })
-export class PrjSlaRuleRecord {
-  @PrimaryColumn('uuid', { name: 'workspace_id' })
-  workspaceId!: string;
-
-  @Column({ type: 'int', name: 'critical_days' })
-  criticalDays!: number;
-
-  @Column({ type: 'int', name: 'high_days' })
-  highDays!: number;
-
-  @Column({ type: 'int', name: 'medium_days' })
-  mediumDays!: number;
-
-  @Column({ type: 'int', name: 'low_days' })
-  lowDays!: number;
-
-  @Column({ type: 'uuid', name: 'updated_by', nullable: true })
-  updatedBy!: string | null;
-
-  @Column({ type: 'timestamptz', name: 'updated_at' })
-  updatedAt!: Date;
-}
-
 @Entity({ name: 'prj_freeze_windows' })
 export class PrjFreezeWindowRecord {
   @PrimaryColumn('uuid')
@@ -76,45 +52,6 @@ export class PrjFreezeWindowRecord {
 
   @Column({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;
-}
-
-@Entity({ name: 'prj_escalations' })
-export class PrjEscalationRecord {
-  @PrimaryColumn('uuid')
-  id!: string;
-
-  @Column({ type: 'uuid', name: 'workspace_id' })
-  workspaceId!: string;
-
-  @Column({ type: 'uuid', name: 'project_id' })
-  projectId!: string;
-
-  @Column({ type: 'uuid', name: 'raid_id', nullable: true })
-  raidId!: string | null;
-
-  @Column({ type: 'text' })
-  title!: string;
-
-  @Column({ type: 'text', nullable: true })
-  reason!: string | null;
-
-  @Column({ type: 'text' })
-  status!: 'open' | 'acked' | 'resolved';
-
-  @Column({ type: 'uuid', name: 'owner_user_id', nullable: true })
-  ownerUserId!: string | null;
-
-  @Column({ type: 'date', name: 'due_on', nullable: true })
-  dueOn!: string | null;
-
-  @Column({ type: 'uuid', name: 'raised_by' })
-  raisedBy!: string;
-
-  @Column({ type: 'timestamptz', name: 'created_at' })
-  createdAt!: Date;
-
-  @Column({ type: 'timestamptz', name: 'resolved_at', nullable: true })
-  resolvedAt!: Date | null;
 }
 
 @Entity({ name: 'prj_cutovers' })

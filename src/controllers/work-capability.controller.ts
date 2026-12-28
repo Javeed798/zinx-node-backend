@@ -16,7 +16,6 @@ import {
   gitLinkSchema,
   goalBodySchema,
   guestAcceptSchema,
-  holidayBodySchema,
   guestInviteSchema,
   idListSchema,
   importTasksSchema,
@@ -34,7 +33,6 @@ import {
   raciBodySchema,
   raidBodySchema,
   recurrenceBodySchema,
-  scoreBodySchema,
   releaseBodySchema,
   releaseTasksSchema,
   savedViewSchema,
@@ -44,12 +42,7 @@ import {
   stickyTasksSchema,
   templateBodySchema,
   workRulesSchema,
-  watchlistBodySchema,
-  crossDepBodySchema,
-  slaBodySchema,
   freezeBodySchema,
-  escalationBodySchema,
-  escalationPatchSchema,
   cutoverBodySchema,
   cutoverStepBodySchema,
   cutoverStepPatchSchema,
@@ -764,15 +757,6 @@ export class WorkCapabilityController extends BaseController {
       ),
     );
   };
-
-  myWork = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.myWork(actorOf(req), workspaceOf(req)));
-  };
-
-  approvals = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.approvals(actorOf(req), workspaceOf(req), listQuery(req.query)));
-  };
-
   riskMatrix = async (req: Request, res: Response): Promise<void> => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
     this.ok(res, await this.operate.riskMatrix(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
@@ -822,49 +806,6 @@ export class WorkCapabilityController extends BaseController {
       ),
     );
   };
-
-  toggleWatchlist = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.toggleWatch(actorOf(req), workspaceOf(req), parse(watchlistBodySchema, req.body)));
-  };
-
-  listScores = async (req: Request, res: Response): Promise<void> => {
-    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    this.ok(res, await this.operate.listScores(actorOf(req), workspaceOf(req), projectId));
-  };
-
-  saveScore = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.saveScore(actorOf(req), workspaceOf(req), parse(scoreBodySchema, req.body)));
-  };
-
-  listDeps = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.listDeps(actorOf(req), workspaceOf(req)));
-  };
-
-  createDep = async (req: Request, res: Response): Promise<void> => {
-    this.created(res, await this.operate.createDep(actorOf(req), workspaceOf(req), parse(crossDepBodySchema, req.body)));
-  };
-
-  clearDep = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.clearDep(actorOf(req), workspaceOf(req), parseUuidParam(req.params.depId, 'depId')));
-  };
-
-  listHolidays = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.listHolidays(actorOf(req), workspaceOf(req)));
-  };
-
-  createHoliday = async (req: Request, res: Response): Promise<void> => {
-    this.created(res, await this.operate.createHoliday(actorOf(req), workspaceOf(req), parse(holidayBodySchema, req.body)));
-  };
-
-  deleteHoliday = async (req: Request, res: Response): Promise<void> => {
-    await this.operate.deleteHoliday(actorOf(req), workspaceOf(req), parseUuidParam(req.params.holidayId, 'holidayId'));
-    this.noContent(res);
-  };
-
-  digest = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.operate.digest(actorOf(req), workspaceOf(req)));
-  };
-
   people = async (req: Request, res: Response): Promise<void> => {
     this.ok(res, await this.delivery.people(actorOf(req), workspaceOf(req)));
   };
@@ -874,25 +815,6 @@ export class WorkCapabilityController extends BaseController {
     const days = typeof req.query.days === 'string' ? Number(req.query.days) : 21;
     this.ok(res, await this.delivery.lookahead(actorOf(req), workspaceOf(req), projectId, Number.isFinite(days) ? days : 21, listQuery(req.query)));
   };
-
-  flow = async (req: Request, res: Response): Promise<void> => {
-    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    this.ok(res, await this.delivery.flow(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
-  };
-
-  aging = async (req: Request, res: Response): Promise<void> => {
-    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    this.ok(res, await this.delivery.aging(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
-  };
-
-  getSla = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.delivery.getSla(actorOf(req), workspaceOf(req)));
-  };
-
-  saveSla = async (req: Request, res: Response): Promise<void> => {
-    this.ok(res, await this.delivery.saveSla(actorOf(req), workspaceOf(req), parse(slaBodySchema, req.body)));
-  };
-
   listFreezes = async (req: Request, res: Response): Promise<void> => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
     this.ok(res, await this.delivery.listFreezes(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
@@ -906,31 +828,6 @@ export class WorkCapabilityController extends BaseController {
     await this.delivery.deleteFreeze(actorOf(req), workspaceOf(req), parseUuidParam(req.params.freezeId, 'freezeId'));
     this.noContent(res);
   };
-
-  listEscalations = async (req: Request, res: Response): Promise<void> => {
-    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    this.ok(res, await this.delivery.listEscalations(actorOf(req), workspaceOf(req), projectId, listQuery(req.query)));
-  };
-
-  createEscalation = async (req: Request, res: Response): Promise<void> => {
-    this.created(
-      res,
-      await this.delivery.createEscalation(actorOf(req), workspaceOf(req), parse(escalationBodySchema, req.body)),
-    );
-  };
-
-  updateEscalation = async (req: Request, res: Response): Promise<void> => {
-    this.ok(
-      res,
-      await this.delivery.updateEscalation(
-        actorOf(req),
-        workspaceOf(req),
-        parseUuidParam(req.params.escalationId, 'escalationId'),
-        parse(escalationPatchSchema, req.body),
-      ),
-    );
-  };
-
   getCutover = async (req: Request, res: Response): Promise<void> => {
     this.ok(
       res,

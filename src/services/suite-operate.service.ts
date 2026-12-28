@@ -11,9 +11,7 @@ import {
   CrmPriceBookRecord,
   CrmTemplateRecord,
   CrmTerritoryRecord,
-  CrmUpsellRecord,
-  InsFunnelRecord,
-  PeoBackgroundCheckRecord,
+  CrmUpsellRecord
 } from '../persistence/suite-operate.records.js';
 import type { OrmTx, OrmUnitOfWork } from '../platform/sql/orm-unit-of-work.js';
 
@@ -50,15 +48,6 @@ export const npsBody = z.object({
   account: z.string().trim().min(1).max(160),
   score: z.number().int().min(0).max(10).default(0),
   comment: z.string().max(2000).default(''),
-});
-export const checkBody = z.object({
-  candidate: z.string().trim().min(1).max(160),
-  kind: z.enum(['identity', 'employment', 'education']).default('identity'),
-});
-export const funnelBody = z.object({
-  name: z.string().trim().min(1).max(160),
-  stages: z.string().trim().min(1).max(500),
-  conversion: z.number().int().min(0).max(100).default(0),
 });
 
 export class SuiteOperateService {
@@ -263,52 +252,5 @@ export class SuiteOperateService {
 
   async closeNps(_actor: Actor, workspaceId: string, id: string) {
     return this.setStatus(workspaceId, id, 'Feedback', CrmNpsRecord, 'closed');
-  }
-
-  async listChecks(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(PeoBackgroundCheckRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createCheck(actor: Actor, workspaceId: string, body: z.infer<typeof checkBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(PeoBackgroundCheckRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        candidate: body.candidate,
-        kind: body.kind,
-        status: 'open',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async clearCheck(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Background check', PeoBackgroundCheckRecord, 'cleared');
-  }
-
-  async listFunnels(_actor: Actor, workspaceId: string) {
-    return this.orm.read(async (tx) => ({
-      items: await tx.em.find(InsFunnelRecord, { where: { workspaceId, deletedAt: IsNull() }, order: { updatedAt: 'DESC' } }),
-    }));
-  }
-
-  async createFunnel(actor: Actor, workspaceId: string, body: z.infer<typeof funnelBody>) {
-    return this.orm.run(async (tx) => {
-      const row = tx.em.create(InsFunnelRecord, {
-        ...this.stamp(actor, workspaceId, await this.orgId(tx, workspaceId)),
-        name: body.name,
-        stages: body.stages,
-        conversion: body.conversion,
-        status: 'open',
-      });
-      await tx.em.save(row);
-      return row;
-    });
-  }
-
-  async closeFunnel(_actor: Actor, workspaceId: string, id: string) {
-    return this.setStatus(workspaceId, id, 'Funnel', InsFunnelRecord, 'closed');
   }
 }

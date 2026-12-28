@@ -281,59 +281,12 @@ export const closeoutBodySchema = z.object({
   close: z.boolean().optional(),
 });
 
-export const watchlistBodySchema = z.object({
-  kind: z.enum(['project', 'task']),
-  targetId: uuid,
-});
-
-export const scoreBodySchema = z.object({
-  projectId: uuid,
-  taskId: uuid,
-  businessValue: z.number().int().min(1).max(10),
-  timeCriticality: z.number().int().min(1).max(10),
-  riskReduction: z.number().int().min(1).max(10),
-  jobSize: z.number().int().min(1).max(10),
-});
-
-export const crossDepBodySchema = z.object({
-  fromProjectId: uuid,
-  toProjectId: uuid,
-  note: z.string().trim().max(4000).nullable().optional(),
-});
-
-export const holidayBodySchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  holidayOn: dateField,
-});
-
-export const slaBodySchema = z.object({
-  criticalDays: z.number().int().min(1).max(90).optional(),
-  highDays: z.number().int().min(1).max(90).optional(),
-  mediumDays: z.number().int().min(1).max(180).optional(),
-  lowDays: z.number().int().min(1).max(180).optional(),
-});
-
 export const freezeBodySchema = z.object({
   projectId: uuid.nullable().optional(),
   name: z.string().trim().min(1).max(180),
   startsOn: dateField,
   endsOn: dateField,
   reason: z.string().trim().max(4000).nullable().optional(),
-});
-
-export const escalationBodySchema = z.object({
-  projectId: uuid,
-  raidId: uuid.nullable().optional(),
-  title: z.string().trim().min(1).max(180),
-  reason: z.string().trim().max(4000).nullable().optional(),
-  ownerUserId: uuid.nullable().optional(),
-  dueOn: dateField.nullable().optional(),
-});
-
-export const escalationPatchSchema = z.object({
-  status: z.enum(['open', 'acked', 'resolved']).optional(),
-  ownerUserId: uuid.nullable().optional(),
-  dueOn: dateField.nullable().optional(),
 });
 
 export const cutoverBodySchema = z.object({

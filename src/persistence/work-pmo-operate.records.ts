@@ -72,57 +72,6 @@ export class PrjCloseoutRecord {
   updatedAt!: Date;
 }
 
-@Entity({ name: 'prj_watchlist' })
-export class PrjWatchlistRecord {
-  @PrimaryColumn('uuid')
-  id!: string;
-
-  @Column({ type: 'uuid', name: 'workspace_id' })
-  workspaceId!: string;
-
-  @Column({ type: 'uuid', name: 'user_id' })
-  userId!: string;
-
-  @Column({ type: 'text' })
-  kind!: 'project' | 'task';
-
-  @Column({ type: 'uuid', name: 'target_id' })
-  targetId!: string;
-
-  @Column({ type: 'timestamptz', name: 'created_at' })
-  createdAt!: Date;
-}
-
-@Entity({ name: 'prj_task_scores' })
-export class PrjTaskScoreRecord {
-  @PrimaryColumn('uuid', { name: 'task_id' })
-  taskId!: string;
-
-  @Column({ type: 'uuid', name: 'workspace_id' })
-  workspaceId!: string;
-
-  @Column({ type: 'uuid', name: 'project_id' })
-  projectId!: string;
-
-  @Column({ type: 'smallint', name: 'business_value' })
-  businessValue!: number;
-
-  @Column({ type: 'smallint', name: 'time_criticality' })
-  timeCriticality!: number;
-
-  @Column({ type: 'smallint', name: 'risk_reduction' })
-  riskReduction!: number;
-
-  @Column({ type: 'smallint', name: 'job_size' })
-  jobSize!: number;
-
-  @Column({ type: 'uuid', name: 'updated_by', nullable: true })
-  updatedBy!: string | null;
-
-  @Column({ type: 'timestamptz', name: 'updated_at' })
-  updatedAt!: Date;
-}
-
 @Entity({ name: 'prj_cross_deps' })
 export class PrjCrossDepRecord {
   @PrimaryColumn('uuid')
