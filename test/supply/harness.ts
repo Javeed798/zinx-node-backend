@@ -22,8 +22,10 @@ import type { PermissionService } from '../../src/rbac/permission-service.js';
 import { PeopleFileStore } from '../../src/services/people/file-store.js';
 import { createObjectStore } from '../../src/storage/object-store.js';
 import type { Actor } from '../../src/types/actor.js';
+import { useTestDatabase } from '../test-database.js';
 
 if (fs.existsSync('.env')) process.loadEnvFile('.env');
+useTestDatabase();
 
 const appUrl = process.env.DATABASE_URL ?? '';
 const adminUrl = process.env.MIGRATE_DATABASE_URL ?? appUrl;

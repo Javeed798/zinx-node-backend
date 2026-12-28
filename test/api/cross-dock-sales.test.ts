@@ -72,7 +72,7 @@ describe('cross-docking sales backorders', () => {
     expect(done.status, JSON.stringify(done.body)).toBe(200);
 
     const held = await h.db.query<{ locationId: string; q: number }>(
-      `SELECT location_id AS "locationId", sum(quantity)::float AS q FROM scm_reservations r JOIN sls_order_lines l ON l.id = r.source_id
+      `SELECT r.location_id AS "locationId", sum(r.quantity)::float AS q FROM scm_reservations r JOIN sls_order_lines l ON l.id = r.source_id
         WHERE r.source_type = 'sales_order' AND l.order_id = $1 AND r.status = 'active' GROUP BY location_id`,
       [orderId],
     );

@@ -22,8 +22,10 @@ import type { Lifecycle } from '../../src/platform/observability/lifecycle.js';
 import type { MailMessage } from '../../src/ports/mailer.port.js';
 import { Argon2PasswordHasher } from '../../src/security/argon2-password-hasher.js';
 import { cleanupApiTestData, TEST_EMAIL_DOMAIN, TEST_SLUG_PREFIX } from './cleanup.js';
+import { useTestDatabase } from '../test-database.js';
 
 if (fs.existsSync('.env')) process.loadEnvFile('.env');
+useTestDatabase();
 
 // Tests must never reach a real inbox: without SMTP credentials the app falls back to the console mailer.
 delete process.env.SMTP_USER;
@@ -122,6 +124,7 @@ type RootInternals = {
     lifecycle: Lifecycle | null;
   };
   objectStore: { ensureReady: () => Promise<void> };
+  automationScheduler: { start: () => void; stop: () => void };
 };
 
 async function parse(res: Response): Promise<ApiResponse> {
@@ -150,12 +153,13 @@ export async function createHarness(): Promise<Harness> {
     STORAGE_DRIVER: 'local',
     LOCAL_STORAGE_ROOT: storageRoot,
   }) as unknown as RootInternals;
-  const { server: internals, objectStore } = root;
+  const { server: internals, objectStore, automationScheduler } = root;
   await internals.database.assertConnected();
   await internals.platformBootstrap.ensure();
   await internals.redis.tryConnect();
   await internals.platform.connect();
   await objectStore.ensureReady();
+  automationScheduler.start();
   internals.lifecycle?.markReady();
 
   const http: HttpServer = internals.app.instance.listen(0);
@@ -295,6 +299,7 @@ export async function createHarness(): Promise<Harness> {
     member = await seedUser({ label: 'member', roles: ['member'], memberships: [{ workspaceId, role: 'member' }] });
     outsider = await seedUser({ label: 'outsider', roles: ['member'], memberships: [{ workspaceId: otherWorkspaceId, role: 'member' }] });
   } catch (error) {
+    automationScheduler.stop();
     await new Promise<void>((resolve) => http.close(() => resolve()));
     await cleanupApiTestData(db);
     await db.end();
@@ -354,6 +359,7 @@ export async function createHarness(): Promise<Harness> {
         );
       }
       await db.end();
+      automationScheduler.stop();
       await internals.platform.close();
       await internals.redis.close();
       await internals.database.close();

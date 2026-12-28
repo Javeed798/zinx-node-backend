@@ -8,8 +8,9 @@ import type { AppConfig } from '../../src/config/app-config.js';
 import { fromDatabaseError } from '../../src/errors/database-error.js';
 import { ErrorHandlerMiddleware } from '../../src/middleware/error-handler.middleware.js';
 import { silentLogger } from '../supply/harness.js';
+import { useTestDatabase } from '../test-database.js';
 
-const url = process.env.DATABASE_URL;
+const url = useTestDatabase();
 let pool: pg.Pool;
 
 beforeAll(() => {

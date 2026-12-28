@@ -6,7 +6,7 @@
     "dev": "tsx watch src/index.ts",
     "realtime": "tsx --env-file=.env src/realtime/collab-server.ts",
     "code-runner": "tsx --env-file=.env src/recruit/runner/runner-server.ts",
-    "code-runner:dev": "CODE_RUNNER_DRIVER=process tsx --env-file=.env src/recruit/runner/runner-server.ts",
+    "code-runner:dev": "tsx --env-file=.env src/recruit/runner/runner-server.ts",
     "minio:install": "powershell -NoProfile -Command \"$env:GOBIN='../tools/minio'; go install github.com/minio/minio@latest\"",
     "minio:start": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/start-minio.ps1",
     "build": "tsc",

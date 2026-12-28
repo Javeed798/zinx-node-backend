@@ -155,6 +155,7 @@ export class AppConfig {
     }
 
     const data = parsed.data;
+    assertProductionReady(data, env);
     return new AppConfig(
       data.NODE_ENV,
       data.PORT,
@@ -215,5 +216,35 @@ export class AppConfig {
 
   get isProduction(): boolean {
     return this.nodeEnv === 'production';
+  }
+}
+
+function looksLocal(value: string): boolean {
+  return /localhost|127\.0\.0\.1/i.test(value);
+}
+
+function assertProductionReady(
+  data: z.infer<typeof AppConfigSchema>,
+  env: NodeJS.ProcessEnv,
+): void {
+  if (data.NODE_ENV !== 'production') return;
+
+  const problems: string[] = [];
+  if (!data.SMTP_USER || !data.SMTP_PASS) problems.push('SMTP_USER and SMTP_PASS are required');
+  if (data.STORAGE_DRIVER !== 'minio') problems.push('STORAGE_DRIVER must be minio (S3-compatible)');
+  if (!data.PAYU_MERCHANT_KEY || !data.PAYU_MERCHANT_SALT) {
+    problems.push('PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT are required');
+  }
+  if (data.PAYU_STUB === 'true') problems.push('PAYU_STUB must be off');
+  if (looksLocal(data.CORS_ORIGIN) || looksLocal(data.FRONTEND_URL)) {
+    problems.push('CORS_ORIGIN and FRONTEND_URL must be public URLs');
+  }
+  const apiPublic = data.API_PUBLIC_URL ?? '';
+  if (!apiPublic || looksLocal(apiPublic)) problems.push('API_PUBLIC_URL must be a public URL');
+  if (!env.TRUST_PROXY?.trim()) problems.push('TRUST_PROXY is required');
+  if (!env.METRICS_TOKEN?.trim()) problems.push('METRICS_TOKEN is required');
+
+  if (problems.length) {
+    throw new Error(`Invalid production environment:\n${problems.map((line) => `  ${line}`).join('\n')}`);
   }
 }

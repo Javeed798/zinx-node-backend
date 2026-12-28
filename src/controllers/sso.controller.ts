@@ -1,9 +1,11 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 
+import type { AppConfig } from '../config/app-config.js';
 import { AuthSessionResponseDto } from '../dtos/user-response.dto.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
+import { setRefreshCookie } from '../http/refresh-cookie.js';
 import { zodDetails } from '../http/zod-details.js';
 import type { SsoService } from '../services/sso.service.js';
 
@@ -19,7 +21,10 @@ function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.output<T> {
 }
 
 export class SsoController {
-  constructor(private readonly sso: SsoService) {}
+  constructor(
+    private readonly sso: SsoService,
+    private readonly config: AppConfig,
+  ) {}
 
   discover = async (req: Request, res: Response): Promise<void> => {
     res.json(await this.sso.discover(parse(discoverQuery, req.query).email));
@@ -42,6 +47,7 @@ export class SsoController {
   exchange = async (req: Request, res: Response): Promise<void> => {
     const { code } = parse(exchangeBody, req.body);
     const result = await this.sso.exchange(code, { userAgent: req.get('user-agent') ?? undefined, ip: req.ip });
+    setRefreshCookie(res, result.tokens.refreshToken, this.config);
     res.json(
       new AuthSessionResponseDto({
         ...result.tokens,

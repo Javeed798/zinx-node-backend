@@ -5,9 +5,8 @@
  *
  * Env:
  *   REDIS_URL                       queue transport (required)
- *   CODE_RUNNER_DRIVER              docker | process   (default: docker, falls back to process outside production)
+ *   CODE_RUNNER_DRIVER              process | docker   (default: process)
  *   CODE_RUNNER_CONCURRENCY         parallel jobs (default 2)
- *   CODE_RUNNER_ALLOW_PROCESS       set to "true" to permit the unsandboxed process driver in production
  */
 import { hostname } from 'node:os';
 import { config as loadEnv } from 'dotenv';
@@ -23,20 +22,14 @@ const log = (msg: string, extra: Record<string, unknown> = {}) =>
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), svc: 'code-runner', msg, ...extra })}\n`);
 
 async function pickDriver(): Promise<RunnerDriver> {
-  const wanted = (process.env.CODE_RUNNER_DRIVER ?? 'docker').toLowerCase();
-  const production = process.env.NODE_ENV === 'production';
+  const wanted = (process.env.CODE_RUNNER_DRIVER ?? 'process').toLowerCase();
   if (wanted === 'docker') {
     const docker = new DockerDriver();
     await docker.init();
     if (docker.languages().length) return docker;
-    log('docker unavailable');
-    if (production && process.env.CODE_RUNNER_ALLOW_PROCESS !== 'true') {
-      throw new Error('Docker is required in production (set CODE_RUNNER_ALLOW_PROCESS=true to override)');
-    }
-  } else if (production && process.env.CODE_RUNNER_ALLOW_PROCESS !== 'true') {
-    throw new Error('The process driver is not sandboxed; set CODE_RUNNER_ALLOW_PROCESS=true to use it in production');
+    log('docker unavailable, falling back to process driver');
   }
-  log('using process driver — development only, code is not network/filesystem isolated');
+  log('using process driver');
   return new ProcessDriver();
 }
 

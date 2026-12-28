@@ -5,6 +5,7 @@ import pg from 'pg';
 
 import { AppConfig } from '../config/app-config.js';
 import { createRuntimeDataSource } from '../database/data-source.js';
+import { postgresSsl } from '../database/postgres-ssl.js';
 import { bindOrm } from '../database/orm.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import { WhiteboardRepository } from '../repositories/whiteboard.repository.js';
@@ -17,7 +18,7 @@ import { attachWhiteboardRealtime } from './whiteboard-gateway.js';
 loadEnv();
 
 const config = AppConfig.load();
-const pool = new pg.Pool({ connectionString: config.databaseUrl });
+const pool = new pg.Pool({ connectionString: config.databaseUrl, ssl: postgresSsl() });
 
 // Chat repositories read through TypeORM (`orm()`), so this process needs its own bound data source.
 const dataSource = createRuntimeDataSource(config);
@@ -45,7 +46,7 @@ const httpServer = createServer((_req, res) => {
 });
 
 const io = attachWhiteboardRealtime(httpServer, {
-  corsOrigin: `${config.corsOrigin},http://localhost:3000,http://127.0.0.1:3000`,
+  corsOrigin: config.corsOrigin,
   authenticate: async (token) => {
     const claims = await tokens.verify(token);
     const rows = await pool.query(

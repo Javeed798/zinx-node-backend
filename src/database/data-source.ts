@@ -2,6 +2,7 @@ import { DataSource } from 'typeorm';
 
 import type { AppConfig } from '../config/app-config.js';
 import { PERSISTENCE_ENTITIES } from './entities.js';
+import { postgresSsl } from './postgres-ssl.js';
 import { InitCore1740000000000 } from './migrations/1740000000000-init-core.js';
 import { Organization1740000001000 } from './migrations/1740000001000-organization.js';
 import { UserLastWorkspace1740000002000 } from './migrations/1740000002000-user-last-workspace.js';
@@ -152,6 +153,7 @@ export function createDataSource(url: string): DataSource {
   return new DataSource({
     type: 'postgres',
     url,
+    ssl: postgresSsl(),
     entities: [...PERSISTENCE_ENTITIES],
     migrations: [
       InitCore1740000000000,

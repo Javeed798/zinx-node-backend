@@ -386,25 +386,29 @@ describe('tasks', () => {
     expect(wrongKind.status).toBe(404);
   });
 
-  it('nests one level of subtasks only', async () => {
+  it('nests subtasks up to eight levels', async () => {
     const project = await createProject();
     const parent = await createTask(project.id);
-    const child = await createTask(project.id, { parentId: parent.id });
-    expect(child.parentId).toBe(parent.id);
-    const grandchild = await h.as(h.admin).post(proj(project.id, '/tasks'), {
+    let ancestorId = parent.id;
+    for (let depth = 1; depth <= 8; depth += 1) {
+      const nested = await createTask(project.id, { parentId: ancestorId });
+      expect(nested.parentId).toBe(ancestorId);
+      ancestorId = nested.id;
+    }
+    const tooDeep = await h.as(h.admin).post(proj(project.id, '/tasks'), {
       name: 'E2E too deep',
       taskTypeId: opt.task,
       statusId: opt.planned,
       priorityId: opt.medium,
-      parentId: child.id,
+      parentId: ancestorId,
     });
-    expect(grandchild.status).toBe(409);
-    expect(grandchild.body.code).toBe('TASK_PARENT');
+    expect(tooDeep.status).toBe(409);
+    expect(tooDeep.body.code).toBe('TASK_PARENT');
 
     const self = await h.as(h.admin).patch(proj(project.id, `/tasks/${parent.id}`), { parentId: parent.id });
     expect(self.status).toBe(409);
     const detail = await h.as(h.admin).get(proj(project.id, `/tasks/${parent.id}`));
-    expect(detail.body.subtasks.map((t: { id: string }) => t.id)).toEqual([child.id]);
+    expect(detail.body.subtasks).toHaveLength(1);
   });
 
   it('only assigns tasks to project members', async () => {

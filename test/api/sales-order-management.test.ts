@@ -225,7 +225,7 @@ describe('drop shipping', () => {
     const noVendor = await h.as(rep).post(sls('/orders'), { companyId, warehouseId, lines: [{ itemId: await item(), quantity: 1, unitPrice: 1, fulfillment: 'drop_ship' }] });
     expect(noVendor.status).toBe(422);
     const preferred = await item({ preferredVendorId: vendorId });
-    const ok = await order([{ itemId: preferred, quantity: 1, unitPrice: 1, fulfillment: 'drop_ship' }]);
+    const ok = await order([{ itemId: preferred, quantity: 1, unitPrice: 10, fulfillment: 'drop_ship' }]);
     expect(ok.lines[0]!.fulfillment).toBe('drop_ship');
   });
 

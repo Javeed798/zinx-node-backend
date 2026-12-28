@@ -1,5 +1,7 @@
 import pg from 'pg';
 
+import { postgresSsl } from '../../database/postgres-ssl.js';
+
 /** Singleton: one pool per process. */
 export class PgPoolSingleton {
   private static pool: pg.Pool | null = null;
@@ -8,6 +10,7 @@ export class PgPoolSingleton {
     if (this.pool === null) {
       this.pool = new pg.Pool({
         connectionString,
+        ssl: postgresSsl(),
         max: 8,
         idleTimeoutMillis: 10_000,
         connectionTimeoutMillis: 5_000,

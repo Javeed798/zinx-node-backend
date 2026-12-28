@@ -9,6 +9,10 @@ export function createMailer(config: AppConfig, logger: Logger): Mailer {
     return new NodemailerMailer(config, logger);
   }
 
+  if (config.isProduction) {
+    throw new Error('SMTP is required in production');
+  }
+
   logger.warn({}, 'SMTP is not configured — mail goes to the console');
   return new ConsoleMailer(logger);
 }

@@ -619,7 +619,7 @@ export class CompositionRoot {
       config,
       new HealthRoutes(new HealthController(healthService)),
       new AuthRoutes(
-        new AuthController(authService),
+        new AuthController(authService, config),
         requireAuth,
         new SsoController(
           new SsoService(
@@ -640,6 +640,7 @@ export class CompositionRoot {
             `${config.authOtpPepper}:sso`,
             entitlements,
           ),
+          config,
         ),
       ),
       new OrganizationRoutes(

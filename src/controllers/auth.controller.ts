@@ -24,8 +24,11 @@ import {
   SignupResponseDto,
   UserResponseDto,
 } from '../dtos/user-response.dto.js';
+import type { AppConfig } from '../config/app-config.js';
+import { AuthenticationError } from '../errors/authentication-error.js';
 import { ValidationError } from '../errors/validation-error.js';
 import { actorOf } from '../http/actor.js';
+import { clearRefreshCookie, readRefreshToken, setRefreshCookie } from '../http/refresh-cookie.js';
 import { zodDetails } from '../http/zod-details.js';
 import { isMfaChallenge, type AuthService, type AuthenticatedResult } from '../services/auth.service.js';
 import { BaseController } from './base.controller.js';
@@ -33,7 +36,10 @@ import { BaseController } from './base.controller.js';
 const uuidSchema = z.string().uuid();
 
 export class AuthController extends BaseController {
-  constructor(private readonly authService: AuthService) {
+  constructor(
+    private readonly authService: AuthService,
+    private readonly config: AppConfig,
+  ) {
     super();
   }
 
@@ -63,7 +69,7 @@ export class AuthController extends BaseController {
         ip: req.ip,
       },
     );
-    this.ok(res, this.toSession(result));
+    this.okSession(res, result);
   };
 
   resendVerification = async (req: Request, res: Response): Promise<void> => {
@@ -93,13 +99,17 @@ export class AuthController extends BaseController {
       },
     );
 
-    this.ok(res, isMfaChallenge(result) ? result : this.toSession(result));
+    if (isMfaChallenge(result)) {
+      this.ok(res, result);
+      return;
+    }
+    this.okSession(res, result);
   };
 
   mfaLogin = async (req: Request, res: Response): Promise<void> => {
     const body = this.parse(mfaLoginBodySchema, req.body);
     const result = await this.authService.completeMfaLogin(body.challengeToken, body, this.meta(req));
-    this.ok(res, { ...this.toSession(result), usedRecoveryCode: result.usedRecoveryCode });
+    this.okSession(res, result, { usedRecoveryCode: result.usedRecoveryCode });
   };
 
   mfaEnrollStart = async (req: Request, res: Response): Promise<void> => {
@@ -110,7 +120,7 @@ export class AuthController extends BaseController {
   mfaEnrollFinish = async (req: Request, res: Response): Promise<void> => {
     const body = this.parse(mfaEnrollBodySchema, req.body);
     const result = await this.authService.completeMfaEnrollment(body.challengeToken, body.code, this.meta(req));
-    this.ok(res, { ...this.toSession(result), recoveryCodes: result.recoveryCodes });
+    this.okSession(res, result, { recoveryCodes: result.recoveryCodes });
   };
 
   mfaStatus = async (req: Request, res: Response): Promise<void> => {
@@ -156,23 +166,28 @@ export class AuthController extends BaseController {
   }
 
   refresh = async (req: Request, res: Response): Promise<void> => {
-    const parsed = refreshBodySchema.safeParse(req.body);
+    const parsed = refreshBodySchema.safeParse(req.body ?? {});
 
     if (!parsed.success) {
       throw new ValidationError(zodDetails(parsed.error));
     }
 
-    const result = await this.authService.refresh(parsed.data.refreshToken);
-    this.ok(res, this.toSession(result));
+    const refreshToken = readRefreshToken(req, parsed.data.refreshToken);
+    if (!refreshToken) throw new AuthenticationError('REFRESH_TOKEN_REQUIRED', 'Refresh token is required');
+
+    const result = await this.authService.refresh(refreshToken);
+    this.okSession(res, result);
   };
 
   logout = async (req: Request, res: Response): Promise<void> => {
     await this.authService.logout(actorOf(req));
+    clearRefreshCookie(res, this.config);
     this.noContent(res);
   };
 
   logoutAll = async (req: Request, res: Response): Promise<void> => {
     await this.authService.logoutAll(actorOf(req));
+    clearRefreshCookie(res, this.config);
     this.noContent(res);
   };
 
@@ -265,6 +280,11 @@ export class AuthController extends BaseController {
     await this.authService.revokeSession(actorOf(req), parsed.data);
     this.noContent(res);
   };
+
+  private okSession(res: Response, result: AuthenticatedResult, extra: Record<string, unknown> = {}): void {
+    setRefreshCookie(res, result.tokens.refreshToken, this.config);
+    this.ok(res, { ...this.toSession(result), ...extra });
+  }
 
   private toSession(result: AuthenticatedResult): AuthSessionResponseDto {
     return new AuthSessionResponseDto({

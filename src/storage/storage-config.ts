@@ -10,11 +10,23 @@ export function objectStoreConfigFromApp(config: AppConfig): ObjectStoreConfig {
       bucket: config.minioBucket,
       accessKey: config.minioAccessKey,
       secretKey: config.minioSecretKey,
-      forcePathStyle: true,
+      forcePathStyle: pathStyleFor(config.minioEndpoint),
     };
   }
   return {
     driver: 'local',
     localRoot: config.localStorageRoot,
   };
+}
+
+function pathStyleFor(endpoint: string): boolean {
+  const override = process.env.S3_FORCE_PATH_STYLE?.trim().toLowerCase();
+  if (override === 'true' || override === '1') return true;
+  if (override === 'false' || override === '0') return false;
+  try {
+    const host = new URL(endpoint).hostname;
+    return !(host === 'amazonaws.com' || host.endsWith('.amazonaws.com'));
+  } catch {
+    return true;
+  }
 }

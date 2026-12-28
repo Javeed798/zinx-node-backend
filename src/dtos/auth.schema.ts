@@ -38,7 +38,7 @@ export const loginBodySchema = z
 
 export const refreshBodySchema = z
   .object({
-    refreshToken: z.string().min(16),
+    refreshToken: z.string().min(16).optional(),
   })
   .strict();
 

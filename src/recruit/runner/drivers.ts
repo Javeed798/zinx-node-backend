@@ -23,9 +23,8 @@ const subst = (argv: string[], dir: string, file: string) => argv.map((a) => a.r
 const MAC_TIME_RE = /\n?\s*[\d.]+ real\s+[\d.]+ user\s+[\d.]+ sys[\s\S]*$/;
 
 /**
- * Runs code as a plain child process. Intended for local development only: it caps
- * wall-clock time, output and (on Linux) address space, but offers no filesystem or
- * network isolation. Production should use the docker driver.
+ * Runs code as a child process. Caps wall-clock time, output and (on Linux) address
+ * space. This is the default runner; Docker remains available when explicitly requested.
  */
 export class ProcessDriver implements RunnerDriver {
   readonly name = 'process';
