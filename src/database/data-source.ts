@@ -148,6 +148,8 @@ import { SupplyProcurement1740000014100 } from './migrations/1740000014100-suppl
 import { SupplyAssets1740000014200 } from './migrations/1740000014200-supply-assets.js';
 import { SupplyFinance1740000014300 } from './migrations/1740000014300-supply-finance.js';
 import { RemoveSuitePages1740000031500 } from './migrations/1740000031500-remove-suite-pages.js';
+import { WorkSheets1740000031600 } from './migrations/1740000031600-work-sheets.js';
+import { SheetCollab1740000031700 } from './migrations/1740000031700-sheet-collab.js';
 
 export function createDataSource(url: string): DataSource {
   return new DataSource({
@@ -301,6 +303,8 @@ export function createDataSource(url: string): DataSource {
       SuiteAdvance1740000028600,
       SuiteUnify1740000028700,
       RemoveSuitePages1740000031500,
+      WorkSheets1740000031600,
+      SheetCollab1740000031700,
       // PEOPLE-MIGRATIONS (append new People migrations above this line, in timestamp order)
     ],
     migrationsTableName: 'typeorm_migrations',

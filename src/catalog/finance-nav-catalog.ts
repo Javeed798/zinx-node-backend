@@ -3,7 +3,7 @@ import type { NavCatalogNode } from './nav-catalog.js';
 /**
  * Finance product (`fin`): general ledger plus read-side views over the subledgers
  * that post into it (CRM customer invoices, Supply vendor invoices, People expense claims).
- * Books first, then subledgers, close, planning, and controller desks.
+ * Setup masters come first, then books, subledgers, close, planning, and controller desks.
  */
 export const FINANCE_NAV_CHILDREN: readonly NavCatalogNode[] = [
   {
@@ -15,6 +15,18 @@ export const FINANCE_NAV_CHILDREN: readonly NavCatalogNode[] = [
       { type: 'module', slug: 'finance.dashboard', name: 'Dashboard', href: '/finance', icon: 'layout-dashboard' },
       { type: 'module', slug: 'finance.reports', name: 'Financial statements', href: '/finance/reports', icon: 'bar-chart-2' },
       { type: 'module', slug: 'finance.cash-forecast', name: 'Cash forecast', href: '/finance/cash-forecast', icon: 'trending-up' },
+    ],
+  },
+  {
+    type: 'subsidebar',
+    slug: 'finance.admin',
+    name: 'Setup',
+    icon: 'settings',
+    children: [
+      { type: 'module', slug: 'finance.entities', name: 'Entities', href: '/finance/entities', icon: 'building' },
+      { type: 'module', slug: 'finance.currencies', name: 'Currencies & FX', href: '/finance/currencies', icon: 'coins' },
+      { type: 'module', slug: 'finance.segments', name: 'Segments', href: '/finance/segments', icon: 'tag' },
+      { type: 'module', slug: 'finance.settings', name: 'Settings', href: '/finance/settings', icon: 'settings' },
     ],
   },
   {
@@ -66,8 +78,6 @@ export const FINANCE_NAV_CHILDREN: readonly NavCatalogNode[] = [
     name: 'Global',
     icon: 'globe',
     children: [
-      { type: 'module', slug: 'finance.entities', name: 'Entities', href: '/finance/entities', icon: 'building' },
-      { type: 'module', slug: 'finance.currencies', name: 'Currencies & FX', href: '/finance/currencies', icon: 'coins' },
       { type: 'module', slug: 'finance.intercompany', name: 'Intercompany', href: '/finance/intercompany', icon: 'arrow-left-right' },
       { type: 'module', slug: 'finance.consolidation', name: 'Consolidation', href: '/finance/consolidation', icon: 'layers' },
     ],
@@ -93,16 +103,6 @@ export const FINANCE_NAV_CHILDREN: readonly NavCatalogNode[] = [
       { type: 'module', slug: 'finance.provisions', name: 'Bad debt provisions', href: '/finance/provisions', icon: 'shield' },
       { type: 'module', slug: 'finance.tax', name: 'Tax', href: '/finance/tax', icon: 'percent' },
       { type: 'module', slug: 'finance.year-end', name: 'Year-end close', href: '/finance/year-end', icon: 'flag' },
-    ],
-  },
-  {
-    type: 'subsidebar',
-    slug: 'finance.admin',
-    name: 'Setup',
-    icon: 'settings',
-    children: [
-      { type: 'module', slug: 'finance.segments', name: 'Segments', href: '/finance/segments', icon: 'tag' },
-      { type: 'module', slug: 'finance.settings', name: 'Settings', href: '/finance/settings', icon: 'settings' },
     ],
   },
 ];

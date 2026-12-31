@@ -21,26 +21,36 @@ function sub(
 /**
  * CRM sidebar children: subsidebars and modules seeded under the `crm` product sidebar.
  * Only modules with a working desk are listed; unfinished ideas live in {@link CRM_RETIRED_SLUGS}.
- * Order follows the sales cycle: hub → leads → contacts → companies → pipeline → deals → activity → quotes → success.
+ * Order follows what you create first: dashboard, lead sources, leads, companies, contacts,
+ * pipelines, deals, then activity, products, quotes, marketing, success, and settings.
  */
 export const CRM_NAV_CHILDREN: readonly NavCatalogNode[] = [
   sub('crm.sub.overview', 'Sales Hub', 'layout-dashboard', [
     mod('crm.overview.home', 'Dashboard', '/crm/overview', 'layout-dashboard'),
-    mod('crm.accelerator.worklist', 'Sales Accelerator', '/crm/accelerator/worklist', 'zap'),
-    mod('crm.communication.sequences', 'Sequences', '/crm/communication/sequences', 'repeat'),
     mod('crm.communication.templates', 'Templates', '/crm/communication/templates', 'mail'),
+    mod('crm.communication.sequences', 'Sequences', '/crm/communication/sequences', 'repeat'),
+    mod('crm.accelerator.worklist', 'Sales Accelerator', '/crm/accelerator/worklist', 'zap'),
     mod('crm.deals.forecast', 'Forecast', '/crm/deals/forecast', 'trending-up'),
     mod('crm.analytics.goals', 'Goals & Quotas', '/crm/analytics/goals', 'target'),
     mod('crm.analytics.leaderboard', 'Leaderboard', '/crm/analytics/leaderboard', 'trophy'),
   ]),
   sub('crm.sub.leads', 'Leads', 'user-plus', [
+    mod('crm.leads.sources', 'Lead Sources', '/crm/leads/sources', 'git-branch'),
     mod('crm.leads.new', 'New Leads', '/crm/leads/new', 'sparkles'),
     mod('crm.leads.all', 'All Leads', '/crm/leads/all', 'users'),
     mod('crm.leads.contacted', 'Contacted', '/crm/leads/contacted', 'phone'),
     mod('crm.leads.qualified', 'Qualified', '/crm/leads/qualified', 'check-circle'),
     mod('crm.leads.converted', 'Converted', '/crm/leads/converted', 'arrow-right-circle'),
     mod('crm.leads.unqualified', 'Unqualified', '/crm/leads/unqualified', 'x-circle'),
-    mod('crm.leads.sources', 'Lead Sources', '/crm/leads/sources', 'git-branch'),
+  ]),
+  sub('crm.sub.companies', 'Companies', 'building', [
+    mod('crm.companies.all', 'All Companies', '/crm/companies/all', 'building'),
+    mod('crm.companies.mine', 'My Companies', '/crm/companies/mine', 'building'),
+    mod('crm.companies.prospects', 'Prospects', '/crm/companies/prospects', 'binoculars'),
+    mod('crm.companies.customers', 'Customers', '/crm/companies/customers', 'badge-check'),
+    mod('crm.companies.partners', 'Partners', '/crm/companies/partners', 'link'),
+    mod('crm.companies.key-accounts', 'Key Accounts', '/crm/companies/key-accounts', 'star'),
+    mod('crm.companies.archived', 'Archived', '/crm/companies/archived', 'archive'),
   ]),
   sub('crm.sub.contacts', 'Contacts', 'contact', [
     mod('crm.contacts.all', 'All Contacts', '/crm/contacts/all', 'users'),
@@ -54,15 +64,6 @@ export const CRM_NAV_CHILDREN: readonly NavCatalogNode[] = [
     mod('crm.contacts.lists', 'Lists & Segments', '/crm/contacts/lists', 'list'),
     mod('crm.contacts.import-export', 'Import & Export', '/crm/contacts/import-export', 'download'),
     mod('crm.contacts.archived', 'Archived', '/crm/contacts/archived', 'archive'),
-  ]),
-  sub('crm.sub.companies', 'Companies', 'building', [
-    mod('crm.companies.all', 'All Companies', '/crm/companies/all', 'building'),
-    mod('crm.companies.mine', 'My Companies', '/crm/companies/mine', 'building'),
-    mod('crm.companies.prospects', 'Prospects', '/crm/companies/prospects', 'binoculars'),
-    mod('crm.companies.customers', 'Customers', '/crm/companies/customers', 'badge-check'),
-    mod('crm.companies.partners', 'Partners', '/crm/companies/partners', 'link'),
-    mod('crm.companies.key-accounts', 'Key Accounts', '/crm/companies/key-accounts', 'star'),
-    mod('crm.companies.archived', 'Archived', '/crm/companies/archived', 'archive'),
   ]),
   sub('crm.sub.pipelines', 'Pipelines', 'git-merge', [
     mod('crm.pipelines.board', 'Pipeline Board', '/crm/pipelines/board', 'columns-3'),
@@ -84,32 +85,32 @@ export const CRM_NAV_CHILDREN: readonly NavCatalogNode[] = [
     mod('crm.activities.meetings', 'Meetings', '/crm/activities/meetings', 'video'),
     mod('crm.activities.notes', 'Notes', '/crm/activities/notes', 'sticky-note'),
     mod('crm.activities.follow-ups', 'Follow-ups', '/crm/activities/follow-ups', 'bell'),
+    mod('crm.communication.scheduler', 'Scheduler', '/crm/communication/scheduler', 'calendar'),
     mod('crm.communication.call-logs', 'Call logs', '/crm/communication/call-logs', 'headphones'),
     mod('crm.communication.email', 'Email log', '/crm/communication/email', 'mail'),
-    mod('crm.communication.scheduler', 'Scheduler', '/crm/communication/scheduler', 'calendar'),
     mod('crm.communication.history', 'Conversation history', '/crm/communication/history', 'mail'),
   ]),
   sub('crm.sub.products', 'Products & Pricing', 'package', [
+    mod('crm.products.categories', 'Categories', '/crm/products/categories', 'tag'),
     mod('crm.products.catalog', 'Products', '/crm/products/catalog', 'box'),
     mod('crm.products.price-books', 'Price books', '/crm/products/price-books', 'tag'),
     mod('crm.products.packages', 'Packages', '/crm/products/packages', 'box'),
     mod('crm.products.discounts', 'Discounts', '/crm/products/discounts', 'tag'),
-    mod('crm.products.categories', 'Categories', '/crm/products/categories', 'tag'),
   ]),
   sub('crm.sub.revenue', 'Quotes & Revenue', 'receipt', [
     mod('crm.revenue.quotes', 'Quotes', '/crm/revenue/quotes', 'file-text'),
     mod('crm.revenue.proposals', 'Proposals', '/crm/revenue/proposals', 'file-text'),
     mod('crm.revenue.approvals', 'Quote Approvals', '/crm/revenue/approvals', 'check-circle'),
-    mod('crm.revenue.invoices', 'Invoices', '/crm/revenue/invoices', 'receipt'),
     mod('crm.revenue.contracts', 'Contracts', '/crm/revenue/contracts', 'file-text'),
+    mod('crm.revenue.invoices', 'Invoices', '/crm/revenue/invoices', 'receipt'),
   ]),
   sub('crm.sub.marketing', 'Marketing', 'megaphone', [
-    mod('crm.marketing.lead-capture', 'Lead Capture', '/crm/marketing/lead-capture', 'magnet'),
     mod('crm.marketing.forms', 'Forms', '/crm/marketing/forms', 'file-input'),
+    mod('crm.marketing.landing-pages', 'Landing pages', '/crm/marketing/landing-pages', 'layout-dashboard'),
+    mod('crm.marketing.lead-capture', 'Lead Capture', '/crm/marketing/lead-capture', 'magnet'),
+    mod('crm.marketing.audiences', 'Audiences', '/crm/marketing/audiences', 'users'),
     mod('crm.marketing.campaigns', 'Campaigns', '/crm/marketing/campaigns', 'flag'),
     mod('crm.marketing.email-campaigns', 'Email campaigns', '/crm/marketing/email-campaigns', 'mail'),
-    mod('crm.marketing.landing-pages', 'Landing pages', '/crm/marketing/landing-pages', 'layout-dashboard'),
-    mod('crm.marketing.audiences', 'Audiences', '/crm/marketing/audiences', 'users'),
     mod('crm.marketing.attribution', 'Attribution', '/crm/marketing/attribution', 'tag'),
   ]),
   sub('crm.sub.success', 'Customer Success', 'heart-handshake', [
@@ -126,16 +127,16 @@ export const CRM_NAV_CHILDREN: readonly NavCatalogNode[] = [
     mod('crm.analytics.pipeline', 'Pipeline Analytics', '/crm/analytics/pipeline', 'git-merge'),
     mod('crm.analytics.conversion', 'Lead Conversion', '/crm/analytics/conversion', 'filter'),
     mod('crm.analytics.revenue', 'Revenue Reports', '/crm/analytics/revenue', 'dollar-sign'),
-    mod('crm.analytics.custom', 'Custom reports', '/crm/analytics/custom', 'file-text'),
     mod('crm.analytics.campaigns', 'Campaign reports', '/crm/analytics/campaigns', 'file-text'),
+    mod('crm.analytics.custom', 'Custom reports', '/crm/analytics/custom', 'file-text'),
   ]),
   sub('crm.sub.settings', 'CRM Settings', 'settings', [
     mod('crm.settings.general', 'General', '/crm/settings/general', 'settings'),
     mod('crm.settings.pipelines', 'Pipelines & Stages', '/crm/settings/pipelines', 'kanban'),
-    mod('crm.automation.assignment', 'Assignment Rules', '/crm/automation/assignment', 'user-cog'),
     mod('crm.settings.territories', 'Territories', '/crm/settings/territories', 'map'),
-    mod('crm.settings.scoring', 'Lead scoring', '/crm/settings/scoring', 'star'),
     mod('crm.settings.fields', 'Custom fields', '/crm/settings/fields', 'list'),
+    mod('crm.settings.scoring', 'Lead scoring', '/crm/settings/scoring', 'star'),
+    mod('crm.automation.assignment', 'Assignment Rules', '/crm/automation/assignment', 'user-cog'),
   ]),
 ];
 

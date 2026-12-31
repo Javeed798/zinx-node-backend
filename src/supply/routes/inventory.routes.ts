@@ -55,6 +55,8 @@ export function mountInventoryRoutes(
   // ---- catalog
   r.get('/uoms', gate(S.items, R), async (req, res) => res.json(await catalog.uoms(actor(req), ws(req))));
   r.post('/uoms', gate(S.items, U), async (req, res) => res.status(201).json(await catalog.createUom(actor(req), ws(req), parse(uomBody, req.body))));
+  r.put('/uoms/:id', gate(S.items, U), async (req, res) =>
+    res.json(await catalog.updateUom(actor(req), ws(req), id(req), parse(uomBody.extend({ isActive: z.boolean().default(true) }), req.body))));
   r.post('/uom-conversions', gate(S.items, U), async (req, res) => res.status(201).json(await catalog.createConversion(actor(req), ws(req), parse(conversionBody, req.body))));
   r.get('/categories', gate(S.items, R), async (req, res) => res.json(await catalog.categories(actor(req), ws(req))));
   r.post('/categories', gate(S.items, W), async (req, res) => res.status(201).json(await catalog.saveCategory(actor(req), ws(req), null, parse(categoryBody, req.body))));

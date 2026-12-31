@@ -19,9 +19,9 @@ export const POS_NAV_CHILDREN: readonly NavCatalogNode[] = [
 export const STORE_NAV_CHILDREN: readonly NavCatalogNode[] = [
   sub('store.home', 'Overview', 'layout-dashboard', [mod('store.dashboard', 'Dashboard', '/store', 'layout-dashboard')]),
   sub('store.desk', 'Commerce', 'shopping-cart', [
+    mod('store.settings', 'Store settings', '/store/settings', 'settings'),
     mod('store.catalog', 'Catalog', '/store/catalog', 'package'),
     mod('store.orders', 'Orders', '/store/orders', 'receipt'),
     mod('store.loyalty', 'Loyalty', '/store/loyalty', 'star'),
-    mod('store.settings', 'Store settings', '/store/settings', 'settings'),
   ]),
 ];

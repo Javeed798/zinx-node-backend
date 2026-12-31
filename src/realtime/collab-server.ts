@@ -9,11 +9,13 @@ import { postgresSsl } from '../database/postgres-ssl.js';
 import { bindOrm } from '../database/orm.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 import { WhiteboardRepository } from '../repositories/whiteboard.repository.js';
+import { SheetRepository } from '../repositories/sheet.repository.js';
 import { JwtAccessToken } from '../security/jwt-access-token.js';
 import { WorkspaceChatRepository } from '../repositories/workspace-chat.repository.js';
 import { attachWorkspaceChatRealtime } from './chat-gateway.js';
 import { subscribeRealtime } from './realtime-bus.js';
 import { attachWhiteboardRealtime } from './whiteboard-gateway.js';
+import { attachSheetRealtime } from './sheet-gateway.js';
 
 loadEnv();
 
@@ -30,6 +32,7 @@ process.on('unhandledRejection', (reason) => {
   console.error(JSON.stringify({ service: 'zinx-collab', event: 'unhandled_rejection', error: reason instanceof Error ? reason.stack ?? reason.message : String(reason) }));
 });
 const boards = new WhiteboardRepository();
+const sheets = new SheetRepository();
 const chatRepo = new WorkspaceChatRepository();
 const tokens = new JwtAccessToken(config);
 const sql: SqlExecutor = {
@@ -63,6 +66,13 @@ const io = attachWhiteboardRealtime(httpServer, {
     (await boards.collabRole(sql, userId, workspaceId, boardId)) !== null,
   roleFor: (userId, workspaceId, boardId) => boards.collabRole(sql, userId, workspaceId, boardId),
   displayName: (userId) => boards.displayName(sql, userId),
+});
+
+attachSheetRealtime(io, {
+  canJoin: async (userId, workspaceId, bookId) =>
+    (await sheets.collabRole(sql, userId, workspaceId, bookId)) !== null,
+  roleFor: (userId, workspaceId, bookId) => sheets.collabRole(sql, userId, workspaceId, bookId),
+  displayName: (userId) => sheets.displayName(sql, userId),
 });
 
 attachWorkspaceChatRealtime(io, {

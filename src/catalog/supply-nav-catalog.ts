@@ -5,7 +5,7 @@ import type { NavCatalogNode } from './nav-catalog.js';
  * assets and spend. The `supply.cap` group holds capability grants only: their
  * `href` points at the page the capability unlocks, and the frontend hides the
  * group from the sidebar so they are granted per role or per user, never navigated.
- * Groups follow stock in: items → warehouses → plan → source → buy → receive → pay.
+ * Groups follow stock in: masters → items → warehouses → vendors → source → buy → receive → pay.
  */
 export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
   {
@@ -26,6 +26,8 @@ export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
     name: 'Inventory',
     icon: 'package',
     children: [
+      { type: 'module', slug: 'supply.items.uoms', name: 'Units', href: '/supply/units', icon: 'ruler' },
+      { type: 'module', slug: 'supply.items.categories', name: 'Categories', href: '/supply/categories', icon: 'tag' },
       { type: 'module', slug: 'supply.items', name: 'Items', href: '/supply/items', icon: 'package' },
       { type: 'module', slug: 'supply.units-variants', name: 'Units & variants', href: '/supply/units-variants', icon: 'tag' },
       { type: 'module', slug: 'supply.kits', name: 'Kits', href: '/supply/kits', icon: 'box' },
@@ -56,17 +58,6 @@ export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
   },
   {
     type: 'subsidebar',
-    slug: 'supply.planning',
-    name: 'Planning',
-    icon: 'trending-up',
-    children: [
-      { type: 'module', slug: 'supply.forecast', name: 'Demand forecast', href: '/supply/forecast', icon: 'activity' },
-      { type: 'module', slug: 'supply.inventory-analysis', name: 'ABC / XYZ analysis', href: '/supply/inventory-analysis', icon: 'pie-chart' },
-      { type: 'module', slug: 'supply.replenishment', name: 'Replenishment', href: '/supply/replenishment', icon: 'zap' },
-    ],
-  },
-  {
-    type: 'subsidebar',
     slug: 'supply.partners',
     name: 'Vendors',
     icon: 'users',
@@ -74,6 +65,17 @@ export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
       { type: 'module', slug: 'supply.vendors', name: 'Vendors', href: '/supply/vendors', icon: 'users' },
       { type: 'module', slug: 'supply.contracts', name: 'Contracts', href: '/supply/contracts', icon: 'file-text' },
       { type: 'module', slug: 'supply.supplier-quality', name: 'Supplier quality', href: '/supply/supplier-quality', icon: 'shield' },
+    ],
+  },
+  {
+    type: 'subsidebar',
+    slug: 'supply.planning',
+    name: 'Planning',
+    icon: 'trending-up',
+    children: [
+      { type: 'module', slug: 'supply.forecast', name: 'Demand forecast', href: '/supply/forecast', icon: 'activity' },
+      { type: 'module', slug: 'supply.inventory-analysis', name: 'ABC / XYZ analysis', href: '/supply/inventory-analysis', icon: 'pie-chart' },
+      { type: 'module', slug: 'supply.replenishment', name: 'Replenishment', href: '/supply/replenishment', icon: 'zap' },
     ],
   },
   {
@@ -115,10 +117,10 @@ export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
     name: 'Spend',
     icon: 'wallet',
     children: [
+      { type: 'module', slug: 'supply.budgets', name: 'Budgets', href: '/supply/budgets', icon: 'target' },
       { type: 'module', slug: 'supply.invoices', name: 'Vendor invoices', href: '/supply/invoices', icon: 'receipt' },
       { type: 'module', slug: 'supply.unbilled', name: 'Received, not invoiced', href: '/supply/unbilled', icon: 'scale' },
       { type: 'module', slug: 'supply.payment-runs', name: 'Payment runs', href: '/supply/payment-runs', icon: 'banknote' },
-      { type: 'module', slug: 'supply.budgets', name: 'Budgets', href: '/supply/budgets', icon: 'target' },
       { type: 'module', slug: 'supply.spend.analytics', name: 'Spend analytics', href: '/supply/spend-analytics', icon: 'pie-chart' },
     ],
   },
@@ -128,6 +130,7 @@ export const SUPPLY_NAV_CHILDREN: readonly NavCatalogNode[] = [
     name: 'Assets',
     icon: 'monitor',
     children: [
+      { type: 'module', slug: 'supply.assets.categories', name: 'Asset categories', href: '/supply/asset-categories', icon: 'tag' },
       { type: 'module', slug: 'supply.assets', name: 'Assets', href: '/supply/assets', icon: 'monitor' },
       { type: 'module', slug: 'supply.licenses', name: 'Licenses', href: '/supply/licenses', icon: 'key' },
       { type: 'module', slug: 'supply.maintenance', name: 'Maintenance', href: '/supply/maintenance', icon: 'settings' },

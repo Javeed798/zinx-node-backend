@@ -26,6 +26,7 @@ const WORK_PREFIXES = new Set([
   'docs',
   'doc-assets',
   'doc-folders',
+  'sheets',
   'chat',
   'files',
   'whiteboards',

@@ -42,6 +42,10 @@ export const MIME_RULES: ReadonlyMap<string, MimeRule> = new Map([
   ['application/json', { ext: '.json', category: 'document' }],
 ]);
 
+export function baseMime(mime: string): string {
+  return mime.split(';')[0]?.trim().toLowerCase() || mime;
+}
+
 export function categoryForMime(mime: string): FileCategory {
-  return MIME_RULES.get(mime)?.category ?? 'other';
+  return MIME_RULES.get(baseMime(mime))?.category ?? 'other';
 }

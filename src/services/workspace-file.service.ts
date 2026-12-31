@@ -5,7 +5,7 @@ import { NotFoundError } from '../errors/not-found-error.js';
 import { pageOf, type PageQuery } from '../http/page.js';
 import type { UnitOfWork } from '../platform/sql/unit-of-work.js';
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
-import { categoryForMime, MIME_RULES } from '../storage/mime-catalog.js';
+import { baseMime, categoryForMime, MIME_RULES } from '../storage/mime-catalog.js';
 import type { ObjectStore } from '../storage/object-store.js';
 import { StorageFileRepository } from '../repositories/storage-file.repository.js';
 import { ProjectRepository } from '../repositories/project.repository.js';
@@ -37,7 +37,8 @@ export class WorkspaceFileService {
 
   async upload(actor: Actor, workspaceId: string, file: Express.Multer.File | undefined) {
     if (!file) throw new ValidationError({ file: 'Choose a file to upload' });
-    const rule = MIME_RULES.get(file.mimetype);
+    const mimeType = baseMime(file.mimetype);
+    const rule = MIME_RULES.get(mimeType);
     if (!rule) throw new ValidationError({ file: 'Unsupported file type' });
     if (file.size === 0) throw new ValidationError({ file: 'The file is empty' });
     if (rule.sniff && !rule.sniff(file.buffer.subarray(0, 12))) {
@@ -48,7 +49,7 @@ export class WorkspaceFileService {
       namespace: NAMESPACE,
       workspaceId,
       fileName: sanitizeFileName(file.originalname),
-      mimeType: file.mimetype,
+      mimeType,
       body: file.buffer,
     });
 
@@ -62,7 +63,7 @@ export class WorkspaceFileService {
         fileName: stored.fileName,
         mimeType: stored.mimeType,
         sizeBytes: stored.sizeBytes,
-        category: categoryForMime(file.mimetype),
+        category: categoryForMime(mimeType),
         createdBy: actor.userId,
       });
     });
@@ -73,7 +74,7 @@ export class WorkspaceFileService {
         fileName: stored.fileName,
         mimeType: stored.mimeType,
         sizeBytes: stored.sizeBytes,
-        category: categoryForMime(file.mimetype),
+        category: categoryForMime(mimeType),
         url: `/api/v1/workspaces/${workspaceId}/files/${id}/content`,
       },
       driver: this.objects.driver,

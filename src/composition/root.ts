@@ -85,6 +85,7 @@ import { createInsightsModule } from './insights.js';
 import { createProjectAccountingModule } from './project-accounting.js';
 import { createDealDeskModule } from './deal-desk.js';
 import { createWorkCapabilityModule } from './work-capability.js';
+import { createSheetsModule } from './sheets.js';
 import { createServiceModule } from './service.js';
 import { createSuiteExpansionModule } from './suite-expansion.js';
 import { createSupplyModule, type SupplyModule } from './supply.js';
@@ -133,6 +134,8 @@ import { WorkspaceChatService } from '../services/workspace-chat.service.js';
 import { TeamService } from '../services/team.service.js';
 import { attachWorkspaceChatRealtime } from '../realtime/chat-gateway.js';
 import { attachWhiteboardRealtime } from '../realtime/whiteboard-gateway.js';
+import { attachSheetRealtime } from '../realtime/sheet-gateway.js';
+import { SheetService } from '../services/sheet.service.js';
 import type { RecruitModule } from '../recruit/composition.js';
 import { Server } from '../server.js';
 import { AuthService } from '../services/auth.service.js';
@@ -533,6 +536,12 @@ export class CompositionRoot {
       logger,
       requireProduct: requireWorkspaceProduct,
     });
+    const sheetService = new SheetService(platform.sql);
+    const sheets = createSheetsModule({
+      sql: platform.sql,
+      requireAuth,
+      permit,
+    });
     const workCapability = createWorkCapabilityModule({
       dataSource,
       logger,
@@ -758,6 +767,7 @@ export class CompositionRoot {
         ...projectAccounting.mounts,
         ...dealDesk.mounts,
         ...workCapability.mounts,
+        ...sheets.mounts,
         ...suiteChannelMounts,
         ...suiteRetainMounts,
         ...suiteOperateMounts,
@@ -779,6 +789,16 @@ export class CompositionRoot {
             (await whiteboardService.canJoin(userId, workspaceId, boardId)),
           roleFor: (userId, workspaceId, boardId) => whiteboardService.collabRole(userId, workspaceId, boardId),
           displayName: (userId) => whiteboardService.displayName(userId),
+        });
+        attachSheetRealtime(io, {
+          canJoin: async (userId, workspaceId, bookId) =>
+            (await entitlements.isWorkspaceLicensed(workspaceId, 'wrk')) &&
+            (await sheetService.canJoin(userId, workspaceId, bookId)),
+          roleFor: async (userId, workspaceId, bookId) => {
+            if (!(await entitlements.isWorkspaceLicensed(workspaceId, 'wrk'))) return null;
+            return sheetService.collabRole(userId, workspaceId, bookId);
+          },
+          displayName: (userId) => sheetService.displayName(userId),
         });
         attachWorkspaceChatRealtime(io, {
           isWorkspaceMember: async (workspaceId, userId) =>

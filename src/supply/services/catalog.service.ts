@@ -175,6 +175,26 @@ export class CatalogService {
     });
   }
 
+  async updateUom(actor: Actor, workspaceId: string, id: string, input: z.infer<typeof uomBody> & { isActive?: boolean }) {
+    return this.ctx.sql.run(async (tx) => {
+      const scope = await this.scope(tx, actor, workspaceId);
+      this.ctx.access.require(scope, S.items, AccessLevel.UPDATE);
+      const dup = await tx.query(
+        `SELECT 1 AS x FROM scm_uoms WHERE workspace_id = $1 AND lower(code) = lower($2) AND id <> $3`,
+        [workspaceId, input.code, id],
+      );
+      if (dup.length > 0) throw new ConflictError('UOM_EXISTS', `Unit ${input.code} already exists`);
+      const rows = await tx.query(
+        `UPDATE scm_uoms SET code = $3, name = $4, dimension = $5, decimals = $6, is_active = $7
+          WHERE id = $1 AND workspace_id = $2 RETURNING id`,
+        [id, workspaceId, input.code.toUpperCase(), input.name, input.dimension, input.decimals, input.isActive ?? true],
+      );
+      if (rows.length === 0) throw new NotFoundError('Unit', id);
+      await auditOf(tx, scope, 'uom', id, 'updated', input);
+      return { id };
+    });
+  }
+
   async createConversion(actor: Actor, workspaceId: string, input: z.infer<typeof conversionBody>) {
     return this.ctx.sql.run(async (tx) => {
       const scope = await this.scope(tx, actor, workspaceId);

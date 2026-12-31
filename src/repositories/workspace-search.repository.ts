@@ -1,6 +1,6 @@
 import type { SqlExecutor } from '../platform/sql/sql-session.js';
 
-export type SearchKind = 'project' | 'task' | 'doc' | 'event' | 'contact' | 'company' | 'deal' | 'person';
+export type SearchKind = 'project' | 'task' | 'doc' | 'sheet' | 'event' | 'contact' | 'company' | 'deal' | 'person';
 
 export type SearchHit = {
   kind: SearchKind;
@@ -65,6 +65,12 @@ export class WorkspaceSearchRepository {
          WHERE d.workspace_id = $1 AND d.deleted_at IS NULL
            AND (d.name ILIKE $5 OR d.summary ILIKE $5)
          ORDER BY ${rank('d.name')}, d.updated_at DESC LIMIT ${PER_KIND})
+       UNION ALL
+       (SELECT 'sheet', b.id, NULL, b.name, b.sheet_count::text || ' sheets', NULL, ${rank('b.name')}
+          FROM sheet_books b
+         WHERE b.workspace_id = $1 AND b.deleted_at IS NULL
+           AND b.name ILIKE $5
+         ORDER BY ${rank('b.name')}, b.updated_at DESC LIMIT ${PER_KIND})
        UNION ALL
        (SELECT 'event', e.id, NULL, e.title, to_char(e.starts_at, 'Dy DD Mon · HH24:MI'), NULL, ${rank('e.title')}
           FROM wrk_calendar_events e

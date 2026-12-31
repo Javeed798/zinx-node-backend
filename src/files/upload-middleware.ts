@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 
 import { ValidationError } from '../errors/validation-error.js';
-import { MIME_RULES } from '../storage/mime-catalog.js';
+import { MIME_RULES, baseMime } from '../storage/mime-catalog.js';
 
 export function createUploadMiddleware(opts: {
   maxBytes: number;
@@ -19,7 +19,9 @@ export function createUploadMiddleware(opts: {
       storage: multer.memoryStorage(),
       limits: { fileSize: opts.maxBytes, files: 1, fields: 30 },
       fileFilter(_req, file, callback) {
-        if (!allowed.has(file.mimetype)) {
+        const mime = baseMime(file.mimetype);
+        file.mimetype = mime;
+        if (!allowed.has(mime)) {
           callback(new Error('Unsupported file type'));
           return;
         }
